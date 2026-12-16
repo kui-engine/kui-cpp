@@ -1,2 +1,3 @@
 add_executable(native_advanced_01_dom_manipulation main.cpp)
 target_link_libraries(native_advanced_01_dom_manipulation PRIVATE kui)
+kui_example_page(native_advanced_01_dom_manipulation)

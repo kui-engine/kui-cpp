@@ -1,2 +1,3 @@
 add_executable(native_extension_09_spectrum_visualizer main.cpp)
 target_link_libraries(native_extension_09_spectrum_visualizer PRIVATE kui)
+kui_example_page(native_extension_09_spectrum_visualizer)

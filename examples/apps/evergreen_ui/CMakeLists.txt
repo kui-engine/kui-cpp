@@ -1,0 +1,3 @@
+add_executable(kui_evergreen_ui main.cpp)
+target_link_libraries(kui_evergreen_ui PRIVATE kui)
+kui_example_page(kui_evergreen_ui)

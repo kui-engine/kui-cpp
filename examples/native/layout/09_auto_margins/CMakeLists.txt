@@ -1,2 +1,3 @@
 add_executable(native_layout_09_auto_margins main.cpp)
 target_link_libraries(native_layout_09_auto_margins PRIVATE kui)
+kui_example_page(native_layout_09_auto_margins)

@@ -1,2 +1,3 @@
 add_executable(native_layout_03_float_clear main.cpp)
 target_link_libraries(native_layout_03_float_clear PRIVATE kui)
+kui_example_page(native_layout_03_float_clear)

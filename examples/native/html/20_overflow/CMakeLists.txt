@@ -1,2 +1,3 @@
 add_executable(native_html_20_overflow main.cpp)
 target_link_libraries(native_html_20_overflow PRIVATE kui)
+kui_example_page(native_html_20_overflow)

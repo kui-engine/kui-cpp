@@ -1,56 +1,85 @@
+// 颜色写法试验场：#sw 是色块，它的 background-color 由下拉（预设）或输入框（自己键入）写成内联样式；色块压在左白右黑两半底色上，带透明度的颜色能看出透出了什么。
+// 宿主每次先清掉旧的内联 background-color 再写新的：写完读回内联声明——合法的颜色会留在声明里，不合法的（#12、notacolor）被引擎丢掉，读回是空的；
+// 再读引擎解析后的计算值（hex / 命名色 / hsl() 都归一成 rgb() 或 rgba()，transparent 是 rgba(0, 0, 0, 0)，currentcolor 取色块自己的 color）。
+// 页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
+#include <kui/event/event.h>
+
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/styling/03_color_formats";
+
+struct State {
+    kui::Document* doc = nullptr;
+};
+
+State g;
+
+kui::Element* byId(const char* id) { return g.doc->getElementById(id); }
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = byId(id)) element->setTextContent(text);
+}
+
+// 色块的内联声明里现在有没有 background-color：原生 API 读回 CSSValue（isValid 判断有没有），Wrapper 读回字符串（空串就是没有）。
+bool hasInlineColor(kui::Element* element) {
+#ifdef KUI_CPP_WRAPPER
+    return !element->style()->getPropertyValue("background-color").empty();
+#else
+    return element->style()->getPropertyValue("background-color").isValid();
+#endif
+}
+
+// 把一段文字写成色块的 background-color，再读回声明与计算值。
+void apply(const std::string& text) {
+    auto* sw = byId("sw");
+    sw->style()->removeProperty("background-color");
+    sw->style()->setProperty("background-color", text);
+    setText("rValid", hasInlineColor(sw) ? "yes" : "no (dropped)");
+    setText("rComputed", sw->computedStylePropertyValue("background-color"));
+}
+
+} // namespace
+
 int main() {
     kui::Platform::init();
-    auto window = kui::Window::create({.title = "KUI — Color Formats", .width = 800, .height = 600});
+
+    auto window = kui::Window::create({
+        .title  = "KUI — Color Formats",
+        .width  = 800,
+        .height = 600,
+    });
+    kui::examples::TestHooks hooks(*window);
+
     auto* doc = window->document();
-    doc->loadHTML(R"HTML(
-<!DOCTYPE html><html><head><style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{padding:24px;font-family:"Segoe UI",sans-serif;background:#f8fafc}
-h2{color:#1e293b;margin-bottom:16px}
-.card{background:white;border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:16px}
-.card h3{font-size:13px;color:#64748b;margin-bottom:12px}
-.row{display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap}
-.swatch{width:80px;height:60px;border-radius:8px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px}
-.swatch span{font-size:9px;font-weight:600;color:white;text-shadow:0 1px 2px rgba(0,0,0,.3);text-align:center}
-.palette{display:flex;border-radius:8px;overflow:hidden;margin-bottom:8px}
-.palette div{flex:1;height:48px}
-.info{background:#f1f5f9;border-radius:8px;padding:10px;font-size:12px;color:#64748b;margin-top:8px}
-</style></head><body>
-<h2>CSS Color Formats</h2>
-<div class="card"><h3>Named Colors</h3>
-<div class="row">
-<div class="swatch" style="background:red"><span>red</span></div>
-<div class="swatch" style="background:blue"><span>blue</span></div>
-<div class="swatch" style="background:green"><span>green</span></div>
-<div class="swatch" style="background:orange"><span>orange</span></div>
-<div class="swatch" style="background:purple"><span>purple</span></div>
-<div class="swatch" style="background:coral"><span>coral</span></div>
-<div class="swatch" style="background:teal"><span>teal</span></div>
-<div class="swatch" style="background:tomato"><span>tomato</span></div>
-</div></div>
-<div class="card"><h3>Hex Colors</h3>
-<div class="row">
-<div class="swatch" style="background:#3b82f6"><span>#3b82f6</span></div>
-<div class="swatch" style="background:#10b981"><span>#10b981</span></div>
-<div class="swatch" style="background:#f59e0b"><span>#f59e0b</span></div>
-<div class="swatch" style="background:#ef4444"><span>#ef4444</span></div>
-<div class="swatch" style="background:#8b5cf6"><span>#8b5cf6</span></div>
-</div></div>
-<div class="card"><h3>RGB / RGBA</h3>
-<div class="row">
-<div class="swatch" style="background:rgb(59,130,246)"><span>rgb(59,130,246)</span></div>
-<div class="swatch" style="background:rgba(59,130,246,0.7)"><span>rgba(..,0.7)</span></div>
-<div class="swatch" style="background:rgba(59,130,246,0.4)"><span>rgba(..,0.4)</span></div>
-<div class="swatch" style="background:rgba(239,68,68,0.8)"><span>rgba(..,0.8)</span></div>
-</div></div>
-<div class="card"><h3>HSL Hue Wheel</h3>
-<div class="palette">
-<div style="background:hsl(0,80%,60%)"></div><div style="background:hsl(40,80%,60%)"></div><div style="background:hsl(80,80%,60%)"></div>
-<div style="background:hsl(120,80%,60%)"></div><div style="background:hsl(160,80%,60%)"></div><div style="background:hsl(200,80%,60%)"></div>
-<div style="background:hsl(240,80%,60%)"></div><div style="background:hsl(280,80%,60%)"></div><div style="background:hsl(320,80%,60%)"></div>
-</div>
-<div class="info">HSL: rotate hue 0-360. Same saturation and lightness, different hues.</div></div>
-</body></html>)HTML");
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
+
+    g.doc = doc;
+    apply(kui::examples::controlValue(byId("cin")));
+
+    // 下拉选一个预设：把预设写进输入框（不触发 input），再应用。
+    byId("preset")->addEventListener("change", [](kui::Event&) {
+        const std::string text = kui::examples::controlValue(byId("preset"));
+        kui::examples::setControlValue(byId("cin"), text);
+        apply(text);
+    });
+    // 输入框每键入一个字符就应用一次。
+    byId("cin")->addEventListener("input", [](kui::Event&) {
+        apply(kui::examples::controlValue(byId("cin")));
+    });
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    byId("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
+
     return kui::Platform::run();
 }

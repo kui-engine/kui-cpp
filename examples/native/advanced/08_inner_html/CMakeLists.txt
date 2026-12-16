@@ -1,2 +1,3 @@
 add_executable(native_advanced_08_inner_html main.cpp)
 target_link_libraries(native_advanced_08_inner_html PRIVATE kui)
+kui_example_page(native_advanced_08_inner_html)

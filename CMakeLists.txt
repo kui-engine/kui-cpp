@@ -81,16 +81,13 @@ else()
         "kui_c target exists, or pass -DKUI_C_ROOT=<Wrapper package root, or sdk/c>.")
 endif()
 
-# --- Demo / verification ------------------------------------------------------
+# --- Verification -------------------------------------------------------------
 # Built only when this project is configured directly, so a consumer that
-# add_subdirectory's the wrapper does not inherit our examples.
+# add_subdirectory's the wrapper does not inherit our examples. The former
+# kui_cpp_demo is retired: the quickstart examples/quickstart/02_window/main.cpp
+# (kui_cpp_quickstart_02_window, built from native_compat.cmake below) is the
+# window program the package checks run.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    add_executable(kui_cpp_demo examples/wrapper_demo.cpp)
-    target_link_libraries(kui_cpp_demo PRIVATE kui_cpp)
-    if(MSVC)
-        target_compile_options(kui_cpp_demo PRIVATE /utf-8 /W4)
-    endif()
-
     add_executable(test_kui_cpp tests/test_kui_cpp.cpp)
     target_link_libraries(test_kui_cpp PRIVATE kui_cpp)
     if(MSVC)
@@ -110,7 +107,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     endif()
 
     set(_kui_cpp_runtime_targets
-        kui_cpp_demo test_kui_cpp test_kui_cpp_compat test_kui_cpp_full)
+        test_kui_cpp test_kui_cpp_compat test_kui_cpp_full)
     if(KUI_CPP_BUILD_NATIVE_COMPAT_EXAMPLES)
         include("${CMAKE_CURRENT_SOURCE_DIR}/examples/native_compat.cmake")
         list(APPEND _kui_cpp_runtime_targets ${KUI_CPP_NATIVE_COMPAT_TARGETS})

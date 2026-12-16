@@ -1,0 +1,3 @@
+add_executable(kui_quickstart_01_dom_basics main.cpp)
+target_link_libraries(kui_quickstart_01_dom_basics PRIVATE kui)
+kui_example_page(kui_quickstart_01_dom_basics)

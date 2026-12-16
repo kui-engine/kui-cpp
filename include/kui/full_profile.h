@@ -1063,6 +1063,12 @@ inline void Element::mediaSetAutoplay(bool autoplay) { detail::check(kui_media_s
 inline bool Element::mediaLoop() const { int value = 0; detail::check(kui_media_get_playback_flags(raw_, &value, nullptr, nullptr), "Element::mediaLoop"); return value != 0; }
 inline bool Element::mediaAutoplay() const { int value = 0; detail::check(kui_media_get_playback_flags(raw_, nullptr, &value, nullptr), "Element::mediaAutoplay"); return value != 0; }
 inline bool Element::mediaEnded() const { int value = 0; detail::check(kui_media_get_playback_flags(raw_, nullptr, nullptr, &value), "Element::mediaEnded"); return value != 0; }
+inline i32 Element::mediaErrorCode() const { int value = 0; detail::check(kui_media_get_error_code(raw_, &value), "Element::mediaErrorCode"); return value; }
+inline String Element::mediaErrorMessage() const {
+    return detail::readString([this](char* buffer, std::size_t capacity, std::size_t* size) {
+        return kui_media_get_error_message(raw_, buffer, capacity, size);
+    }, "Element::mediaErrorMessage");
+}
 inline void Element::lottieStop() { detail::check(kui_lottie_stop(raw_), "Element::lottieStop"); }
 inline void Element::lottieSeek(f64 position) { detail::check(kui_lottie_seek(raw_, position), "Element::lottieSeek"); }
 inline void Element::lottieSetSpeed(f32 speed) { detail::check(kui_lottie_set_speed(raw_, speed), "Element::lottieSetSpeed"); }
@@ -1247,6 +1253,8 @@ KUI_CPP_HIDDEN_END
 #include <kui/framework.h>
 #include <kui/widgets.h>
 #include <kui/components.h>
+#include <kui/html/canvas_rendering_context_2d.h>
+#include <kui/html/native_gl_canvas.h>
 
 KUI_CPP_HIDDEN_BEGIN
 namespace kui {

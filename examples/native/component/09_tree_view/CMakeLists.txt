@@ -1,2 +1,3 @@
 add_executable(native_component_09_tree_view main.cpp)
 target_link_libraries(native_component_09_tree_view PRIVATE kui)
+kui_example_page(native_component_09_tree_view)

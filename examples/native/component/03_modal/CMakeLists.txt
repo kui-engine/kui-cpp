@@ -1,2 +1,3 @@
 add_executable(native_component_03_modal main.cpp)
 target_link_libraries(native_component_03_modal PRIVATE kui)
+kui_example_page(native_component_03_modal)

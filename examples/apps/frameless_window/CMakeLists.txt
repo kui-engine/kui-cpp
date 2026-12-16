@@ -1,0 +1,3 @@
+add_executable(kui_frameless_window main.cpp)
+target_link_libraries(kui_frameless_window PRIVATE kui)
+kui_example_page(kui_frameless_window)

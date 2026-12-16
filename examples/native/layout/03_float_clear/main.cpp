@@ -1,38 +1,107 @@
+// 浮动与清除：#fbox 是容器，里面是一个可调的浮动盒 #fl（蓝色：左 / 右 / 不浮动，边长可调）、一个固定在右边的浮动盒 #fr 和一段文字 #fp；#after 是容器后面的块。
+// 下拉写 #fl 的 float 与 #after 的 clear，滑块写 #fl 的边长，复选框把容器的 display 在 block 与 flow-root 之间切（flow-root 让容器包住浮动）；
+// 宿主把引擎排好版之后的真实结果读回来（位置都相对容器）：容器高度、蓝色浮动盒的位置、段落的上沿（蓝盒不浮动时它在正常流里把段落推下去）、后面那个块的上沿。
+// 页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
+#include <kui/event/event.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/layout/03_float_clear";
+
+struct State {
+    kui::Document* doc = nullptr;
+    std::string side = "left";
+    int size = 80;
+    bool contain = false;
+    std::string clear = "none";
+};
+
+State g;
+
+kui::Element* byId(const char* id) { return g.doc->getElementById(id); }
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = byId(id)) element->setTextContent(text);
+}
+
+int rounded(float value) { return static_cast<int>(std::lround(value)); }
+
+std::string px(int value) { return std::to_string(value) + " px"; }
+
+// 读引擎排好版之后的真实结果。
+void refresh() {
+    const kui::Rect box = byId("fbox")->boundingClientRect();
+    const kui::Rect blue = byId("fl")->boundingClientRect();
+    const kui::Rect text = byId("fp")->boundingClientRect();
+    const kui::Rect after = byId("after")->boundingClientRect();
+    setText("rHeight", px(rounded(box.height)));
+    setText("rBlue", std::to_string(rounded(blue.x) - rounded(box.x)) + " · " + std::to_string(rounded(blue.y) - rounded(box.y)));
+    setText("rText", px(rounded(text.y) - rounded(box.y)));
+    setText("rAfter", px(rounded(after.y) - rounded(box.y)));
+}
+
+// 把状态写成各个盒子的内联样式，再读回来。
+void update() {
+    auto* blue = byId("fl");
+    blue->style()->setProperty("float", g.side);
+    blue->style()->setProperty("width", std::to_string(g.size) + "px");
+    blue->style()->setProperty("height", std::to_string(g.size) + "px");
+    byId("fbox")->style()->setProperty("display", g.contain ? "flow-root" : "block");
+    byId("after")->style()->setProperty("clear", g.clear);
+    refresh();
+}
+
+} // namespace
+
 int main() {
     kui::Platform::init();
-    auto window = kui::Window::create({.title = "KUI — Float & Clear", .width = 800, .height = 600});
+
+    auto window = kui::Window::create({
+        .title  = "KUI — Float & Clear",
+        .width  = 800,
+        .height = 600,
+    });
+    kui::examples::TestHooks hooks(*window);
+
     auto* doc = window->document();
-    doc->loadHTML(R"(
-<!DOCTYPE html><html><head><style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{padding:24px;font-family:"Segoe UI",sans-serif;background:#f8fafc}
-h2{color:#1e293b;margin-bottom:16px}
-.card{background:white;border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:16px}
-.card h3{font-size:13px;color:#64748b;margin-bottom:12px}
-.fl{float:left;width:100px;height:100px;margin:0 16px 8px 0;border-radius:8px;display:flex;align-items:center;justify-content:center;color:white;font-size:12px;font-weight:600}
-.fr{float:right;width:100px;height:100px;margin:0 0 8px 16px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:white;font-size:12px;font-weight:600}
-.txt{font-size:13px;color:#475569;line-height:1.7}
-.clearfix::after{content:"";display:table;clear:both}
-.info{background:#f1f5f9;border-radius:8px;padding:10px;font-size:12px;color:#64748b;margin-top:12px;clear:both}
-.tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#dbeafe;color:#1e40af}
-</style></head><body>
-<h2>Float & Clear</h2>
-<div class="card"><h3>Float Left</h3>
-<div class="clearfix"><div class="fl" style="background:#3b82f6">float:left</div>
-<p class="txt">Text wraps around the floated element. Float removes element from normal flow, positioning it left or right while surrounding content flows around it.</p></div>
-<div class="info"><span class="tag">float: left</span> Text wraps on right side</div></div>
-<div class="card"><h3>Float Right</h3>
-<div class="clearfix"><div class="fr" style="background:#10b981">float:right</div>
-<p class="txt">Content flows to the left of the right-floated element. Commonly used for sidebar layouts and pull quotes.</p></div>
-<div class="info"><span class="tag">float: right</span> Text wraps on left</div></div>
-<div class="card"><h3>Multiple Floats</h3>
-<div class="clearfix">
-<div class="fl" style="background:#f59e0b;width:80px;height:80px">A</div>
-<div class="fl" style="background:#ef4444;width:80px;height:80px">B</div>
-<div class="fl" style="background:#8b5cf6;width:80px;height:80px">C</div>
-<p class="txt" style="margin-top:4px">Multiple floats line up horizontally.</p></div>
-<div class="info"><span class="tag">clear: both</span> Prevents sitting beside floats</div></div>
-</body></html>)");
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
+
+    g.doc = doc;
+    update();
+
+    byId("side")->addEventListener("change", [](kui::Event&) {
+        g.side = kui::examples::controlValue(byId("side"));
+        update();
+    });
+    byId("size")->addEventListener("input", [](kui::Event&) {
+        g.size = std::atoi(kui::examples::controlValue(byId("size")).c_str());
+        setText("sizeValue", std::to_string(g.size) + "px");
+        update();
+    });
+    byId("contain")->addEventListener("change", [](kui::Event&) {
+        g.contain = kui::examples::controlChecked(byId("contain"));
+        update();
+    });
+    byId("clear")->addEventListener("change", [](kui::Event&) {
+        g.clear = kui::examples::controlValue(byId("clear"));
+        update();
+    });
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    byId("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
+
     return kui::Platform::run();
 }

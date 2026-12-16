@@ -1,2 +1,3 @@
 add_executable(native_3d_engine_02_rotating_cube main.cpp)
 target_link_libraries(native_3d_engine_02_rotating_cube PRIVATE kui)
+kui_example_page(native_3d_engine_02_rotating_cube)

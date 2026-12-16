@@ -1,2 +1,3 @@
 add_executable(native_advanced_03_class_toggling main.cpp)
 target_link_libraries(native_advanced_03_class_toggling PRIVATE kui)
+kui_example_page(native_advanced_03_class_toggling)

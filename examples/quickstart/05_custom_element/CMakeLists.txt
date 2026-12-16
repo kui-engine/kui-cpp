@@ -1,0 +1,3 @@
+add_executable(kui_quickstart_05_custom_element main.cpp)
+target_link_libraries(kui_quickstart_05_custom_element PRIVATE kui)
+kui_example_page(kui_quickstart_05_custom_element)

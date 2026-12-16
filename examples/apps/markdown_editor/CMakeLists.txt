@@ -1,0 +1,3 @@
+add_executable(kui_markdown_editor main.cpp)
+target_link_libraries(kui_markdown_editor PRIVATE kui)
+kui_example_page(kui_markdown_editor)

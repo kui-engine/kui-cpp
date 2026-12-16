@@ -1,0 +1,3 @@
+add_executable(kui_interop_example main.cpp)
+target_link_libraries(kui_interop_example PRIVATE kui)
+kui_example_page(kui_interop_example)

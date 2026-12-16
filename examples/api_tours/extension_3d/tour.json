@@ -1,0 +1,7 @@
+{
+  "target": "kui_api_extension_3d",
+  "title": "KUI API — extensions & host-driven 3D",
+  "width": 1100,
+  "height": 780,
+  "flags": ["extensions"]
+}

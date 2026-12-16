@@ -1,2 +1,3 @@
 add_executable(native_layout_07_calc_values main.cpp)
 target_link_libraries(native_layout_07_calc_values PRIVATE kui)
+kui_example_page(native_layout_07_calc_values)

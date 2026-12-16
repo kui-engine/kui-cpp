@@ -1,0 +1,3 @@
+add_executable(kui_themed_select main.cpp)
+target_link_libraries(kui_themed_select PRIVATE kui)
+kui_example_page(kui_themed_select)

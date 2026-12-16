@@ -1,342 +1,57 @@
-// ===========================================================================
-// 12_kui_editor_lsp_demo — Showcase for M2 LSP integration.
-//
-// Two operating modes:
-//
-//   1. Synthetic mode (default, no external dependency):
-//      The demo uses `editor:lspInjectPublishDiagnosticsJson(...)` to push
-//      a hand-crafted publishDiagnostics notification into the manager's
-//      DiagnosticStore.  This exercises the full data path (parse → store
-//      → query API → Lua-side rendering) without needing clangd.
-//
-//   2. Real-LSP mode (KUI_LSP_DEMO_CLANGD env var set):
-//      Lua spawns clangd at that path, runs the initialize handshake,
-//      sends didOpen + didChange as the buffer mutates, and polls
-//      publishDiagnostics for live error squiggles.
-//
-// UI:
-//   * Toolbar with "Inject diags" / "Clear diags" / "Start clangd" /
-//     "Hover at caret" / "Stop LSP".
-//   * Status bar shows: error count, warning count, manager state,
-//     buffered bytes, pending requests.
-//
-// Run from project root so `build-x64-dll-md/extensions/` resolves.
-// ===========================================================================
-
+// 编辑器的语言服务器（LSP）客户端：服务器用 textDocument/publishDiagnostics 把诊断推给编辑器，编辑器按严重程度在代码下画波浪线、在行号旁画标记，并提供查询接口（lspDiagnosticsJson / lspDiagnosticCountsJson）。
+// 本页不需要任何外部语言服务器进程：页面自己的小检查器充当「服务器」，把发现的问题组成与真服务器同一格式的通知交给编辑器（lspInjectPublishDiagnosticsJson），右边的 Problems 列表读的是编辑器里存着的诊断，
+// 点一行光标跳过去；改了文字（勾着 Re-check on edit）检查器重新发布，波浪线随之变化。要接真服务器（clangd 之类）在 Server process 里填可执行文件路径，Start 之后编辑器自己负责 didOpen / didChange 与悬停请求；路径不对就如实报错。
+// 页面底部的 <script type="text/lua"> 做全部事情。宿主只做三件事：把 kui_ext_editor 所在目录装成扩展目录（必须在加载页面之前，页面里的 <kui-editor> 才会变成编辑器）、给窗口建一个脚本引擎并绑定文档、
+// 执行页面里的脚本（C / Go / Rust 的运行器对每个示例都是这样做的，扩展由 Spec 的扩展标志位从可执行文件所在目录装入）。页面是同目录的 page.html（各语言共用）。
 #include <kui/kui.h>
 #include <kui/extension/extension_manager.h>
 #ifdef KUI_HAS_SCRIPTING
 #include <kui/script/script_engine.h>
 #endif
 
+#include <cstdio>
+
+#include "../../common/demo_runtime.h"
 #include "../_find_extensions_dir.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/extension/12_kui_editor_lsp_demo";
+
+} // namespace
 
 int main() {
     kui::Platform::init();
-    // Bug C fix: F12 launches DevTools (was disabled by default).
-    kui::Platform::setF12DevToolsEnabled(true);
 
     auto window = kui::Window::create({
-        .title  = "KUI — kui_ext_editor M2 LSP demo (clangd diagnostics + hover)",
-        .width  = 1500,
-        .height = 900,
+        .title  = "KUI — Language Server",
+        .width  = 1100,
+        .height = 720,
     });
+    // 脚本引擎由本示例自己建（页面里有 Lua 脚本），两个引擎不能同时绑一个窗口，所以测试开关不再替它建。
+    kui::examples::TestHooks hooks(*window, 1, /*bindScript=*/false);
 
     auto* doc = window->document();
-    // Robust across launch modes (Explorer double-click, repo-root run,
-    // deployed SDK) -- see `../_find_extensions_dir.h` for the probe order.
-    const std::string extDir = kui_examples_internal::findExtensionsDir();
-    fprintf(stderr, "[kui-editor LSP demo] loading extensions from: %s\n",
-            extDir.c_str());
-    doc->initExtensions(extDir);
-
-    doc->loadHTML(R"HTML(
-<!DOCTYPE html>
-<html><head><style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body {
-    padding: 16px;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-    background: #0f172a;
-    color: #e2e8f0;
-    min-height: 100vh;
-}
-header { display: flex; align-items: center; justify-content: space-between;
-         margin-bottom: 12px; }
-h1     { font-size: 18px; }
-.toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-.toolbar button {
-    padding: 6px 12px;
-    border-radius: 4px;
-    border: 1px solid #334155;
-    background: #1e293b;
-    color: #e2e8f0;
-    font: 13px "Segoe UI";
-    cursor: pointer;
-}
-.toolbar button:hover { background: #334155; }
-.toolbar button.danger  { background: #7f1d1d; border-color: #b91c1c; }
-.toolbar button.danger:hover { background: #b91c1c; }
-.toolbar input { padding: 6px 10px; border-radius: 4px; border: 1px solid #334155;
-                  background: #1e293b; color: #e2e8f0; width: 320px; }
-.editor-wrap { display: flex; height: 620px; }
-kui-editor    { flex: 1; height: 100%;
-                background: #1e293b; border: 1px solid #334155;
-                font-family: "Cascadia Code", "Consolas", monospace; }
-.statusbar {
-    margin-top: 8px; padding: 6px 12px;
-    background: #1e293b;
-    border: 1px solid #334155;
-    border-radius: 4px;
-    font: 12px "Cascadia Code", monospace;
-}
-.statusbar .err  { color: #f87171; }
-.statusbar .warn { color: #fbbf24; }
-.statusbar .ok   { color: #4ade80; }
-#log {
-    margin-top: 8px;
-    padding: 8px 12px;
-    background: #020617;
-    border: 1px solid #334155;
-    border-radius: 4px;
-    max-height: 160px;
-    overflow-y: auto;
-    font: 11px "Cascadia Code", monospace;
-    color: #cbd5e1;
-    white-space: pre;
-}
-</style></head>
-<body>
-<header>
-    <h1>kui-editor M2 LSP integration demo</h1>
-    <small style="color:#94a3b8;">v2.13.0 • synthetic + clangd modes</small>
-</header>
-
-<div class="toolbar">
-    <button id="inject-diag">Inject diagnostics</button>
-    <button id="clear-diag">Clear diagnostics</button>
-    <input id="clangd-path" placeholder="C:\path\to\clangd.exe (optional)" />
-    <button id="start-clangd">Start clangd</button>
-    <button id="hover-caret">Hover at caret</button>
-    <button id="stop-lsp" class="danger">Stop LSP</button>
-</div>
-
-<div class="editor-wrap">
-    <kui-editor id="ed" line-numbers="true"></kui-editor>
-</div>
-
-<div class="statusbar" id="stats"></div>
-<div id="log"></div>
-
-<script>
-local sampleCode = [[
-// Hover anywhere; the demo will issue a textDocument/hover request when
-// the manager is in Initialized state.  Edit the buffer to mutate doc
-// version (didChange is sent on every keystroke).
-#include <iostream>
-#include <string>
-#include <vector>
-
-struct Report {
-    int value = 0;
-    std::string label;
-};
-
-int summarize(const std::vector<Report>& reports) {
-    int total = 0;
-    for (const auto& r : reports) {
-        total += r.value;       // <-- inject error here
-    }
-    return total;
-}
-
-int main() {
-    std::vector<Report> rs = { {1, "a"}, {2, "b"}, {3, "c"} };
-    std::cout << "sum = " << summarize(rs) << "\n";
-    return 0;
-}
-]]
-
-local ed     = document:getElementById("ed")
-local stats  = document:getElementById("stats")
-local logBox = document:getElementById("log")
-local pathEl = document:getElementById("clangd-path")
-
-local docUri  = "file:///demo/demo.cpp"
-
-local function logLine(s)
-    -- Append text; KUI textContent works for plain text.
-    logBox.textContent = (logBox.textContent or "") .. tostring(s) .. "\n"
-end
-
--- After lspAttach, the manager auto-opens the document on initialize
--- and onTick auto-syncs every buffer change.  This helper just checks
--- whether the document has reached the LSP server yet.
-local function ensureDocOpen()
-    if not ed:lspIsInitialized() then return false end
-    if not ed:lspIsOpen(docUri) then
-        -- Manager wasn't initialized yet when we attached -- re-attach
-        -- now to drive didOpen.
-        ed:lspAttach(docUri, "cpp")
-        logLine("re-attached after initialize -> " .. docUri)
-    end
-    return ed:lspIsOpen(docUri)
-end
-
--- Inject synthetic publishDiagnostics so demo works without clangd.
-document:getElementById("inject-diag"):addEventListener("click", function(e)
-    local body = [[
-{
-  "uri": "file:///demo/demo.cpp",
-  "version": 1,
-  "diagnostics": [
-    {
-      "range": { "start": {"line": 17, "character": 8}, "end": {"line": 17, "character": 13} },
-      "severity": 1,
-      "source": "demo",
-      "message": "expected ';' before '}' token"
-    },
-    {
-      "range": { "start": {"line": 14, "character": 4}, "end": {"line": 14, "character": 9} },
-      "severity": 2,
-      "source": "demo",
-      "message": "variable 'total' shadows previous local"
-    },
-    {
-      "range": { "start": {"line": 4, "character": 0}, "end": {"line": 4, "character": 18} },
-      "severity": 3,
-      "source": "demo",
-      "message": "consider including <cstdint>"
-    }
-  ]
-}
-]]
-    if ed:lspInjectPublishDiagnosticsJson(body) then
-        logLine("injected 3 synthetic diagnostics")
-    else
-        logLine("inject failed")
-    end
-    ed:focus()
-end)
-
-document:getElementById("clear-diag"):addEventListener("click", function(e)
-    -- Replace with an empty diagnostics array == clear in LSP semantics.
-    ed:lspInjectPublishDiagnosticsJson(
-        '{"uri":"file:///demo/demo.cpp","version":99,"diagnostics":[]}')
-    logLine("diagnostics cleared")
-    ed:focus()
-end)
-
--- Spawn clangd if a path was supplied.
-document:getElementById("start-clangd"):addEventListener("click", function(e)
-    local p = pathEl.value
-    if not p or p == "" then
-        logLine("set clangd path first (e.g. C:\\Program Files\\LLVM\\bin\\clangd.exe)")
-        return
-    end
-    if ed:lspStart(p, "--log=error") then
-        logLine("clangd spawned at " .. p)
-    else
-        logLine("clangd spawn failed: " .. (ed:lspLastError() or "unknown"))
-    end
-end)
-
--- Hover at the current caret position.
-local pendingHover = 0
-document:getElementById("hover-caret"):addEventListener("click", function(e)
-    if not ensureDocOpen() then logLine("LSP not initialized; using synthetic mode"); return end
-    local line = ed:getCaretLine()
-    local col  = ed:getCaretCol()
-    pendingHover = ed:lspRequestHover(docUri, line, col)
-    if pendingHover > 0 then
-        logLine(string.format("requested hover @ %d:%d (id=%d)", line, col, pendingHover))
-    end
-    ed:focus()
-end)
-
-document:getElementById("stop-lsp"):addEventListener("click", function(e)
-    ed:lspStop()
-    logLine("LSP stopped")
-end)
-
--- ----- Initial load -----
-ed:setValue(sampleCode)
-ed:setLanguage("cpp")
-ed:setTheme("mocha")
-
--- M2-14-INTEG: attach the document to the LSP layer right away.  This
--- records the URI on the editor so paint can query DiagnosticStore for
--- squiggle underlines + gutter markers BEFORE any real LSP server is
--- spawned.  Once `lspStart` succeeds + initialize handshake completes,
--- the auto-sync hook in onTick will start emitting didChangeFull on
--- every buffer mutation -- no manual driving required.
-ed:lspAttach(docUri, "cpp")
-logLine("attached document: " .. docUri)
-
--- ----- Frame tick: poll pending hover + status -----------------
--- onTick (in C++) drives lspTick() + auto-sync; this Lua interval
--- only handles the parts that need Lua context: pending poll IDs +
--- status-bar UI updates.
-setInterval(function()
-    -- 1. Resolve pending hover request if any.
-    if pendingHover > 0 then
-        local r = ed:lspPollResultJson(pendingHover)
-        if r then
-            logLine("hover result: " .. r:sub(1, 180))
-            pendingHover = 0
-        else
-            local err = ed:lspPollErrorJson(pendingHover)
-            if err then
-                logLine("hover error: " .. err)
-                pendingHover = 0
-            end
-        end
-    end
-
-    -- 2. Status bar -- always cheap.
-    local counts = ed:lspDiagnosticCountsJson(docUri)
-    local state  = ed:lspState() or "Uninitialized"
-    local running = ed:lspIsRunning() and "running" or "idle"
-    stats.textContent = string.format(
-        "  state=%s  proc=%s  diag=%s  caret=%d:%d  ver=%d",
-        state, running, counts, ed:getCaretLine(), ed:getCaretCol(),
-        ed:getVersion())
-end, 100)
-
-print("[LSP demo] ready -- try 'Inject diagnostics' (no clangd needed)")
-</script>
-
-</body></html>
-    )HTML");
+    // 扩展目录必须先于页面装好，页面里的 <kui-editor> 才会变成编辑器。
+    doc->initExtensions(kui_examples_internal::findExtensionsDir("kui_ext_editor"));
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
 
 #ifdef KUI_HAS_SCRIPTING
     auto scriptEngine = kui::ScriptEngine::create();
     if (scriptEngine) {
-        scriptEngine->setErrorHandler([](const kui::String& err,
-                                         const kui::String& src, int line) {
-            fprintf(stderr, "[Lua Error] %s:%d  %s\n",
-                     src.c_str(), line, err.c_str());
+        scriptEngine->setErrorHandler([](const kui::String& error, const kui::String& source, int line) {
+            std::fprintf(stderr, "[Lua Error] %s:%d  %s\n", source.c_str(), line, error.c_str());
         });
         scriptEngine->bindDocument(doc);
         scriptEngine->executeScripts();
-        // Expose engine to F12 DevTools for live console eval (Bug A fix).
         window->setScriptEngine(scriptEngine.get());
     } else {
-        fprintf(stderr, "[LSP demo] ScriptEngine::create() returned null;"
-                          " toolbar buttons will not work.\n");
+        std::fprintf(stderr, "[12_kui_editor_lsp_demo] ScriptEngine::create() failed; the page's Lua will not run.\n");
     }
 #else
-    fprintf(stderr, "[LSP demo] KUI_HAS_SCRIPTING not enabled;"
-                      " demo will load but toolbar buttons are no-ops.\n");
+    std::fprintf(stderr, "[12_kui_editor_lsp_demo] KUI_HAS_SCRIPTING is off; the page's Lua will not run.\n");
 #endif
+    hooks.start();
 
-    int rc = kui::Platform::run();
-
-#ifdef KUI_HAS_SCRIPTING
-    if (scriptEngine) {
-        scriptEngine->unbindDocument();
-        scriptEngine.reset();
-    }
-#endif
-    return rc;
+    return kui::Platform::run();
 }

@@ -99,11 +99,18 @@ private:
 // --- VirtualList -----------------------------------------------------------------------
 enum class ScrollUnit : u8 { Pixel = 0, Line = 1 };
 
+// Counters since setup() (native kui::VirtualListStats).
+struct VirtualListStats {
+    u64 rowsCreated = 0;
+    u64 rowBinds = 0;
+    u64 windowUpdates = 0;
+};
+
 struct VirtualListConfig {
     u32 totalItems = 0;
     f32 itemHeight = 32.0f;
     u32 overscan = 5;
-    u32 recyclePoolMax = 0;
+    u32 recyclePoolMax = 0;  // deprecated since 3.62.0, ignored (the recycle pool was removed)
     using RenderFn = std::function<RefPtr<Element>(Document*, u32)>;
     RenderFn renderItem;
     using HeightFn = std::function<f32(u32 index)>;
@@ -114,6 +121,15 @@ struct VirtualListConfig {
     ActivateFn onActivate;
     bool enableKeyboard = false;
     ScrollUnit scrollUnit = ScrollUnit::Pixel;
+    // Pool mode (3.62.0), enabled when createRow AND bindRow are both set: a fixed set of row elements is created
+    // once and re-bound in place while scrolling (no DOM node is added, removed or reordered). Fixed row height only.
+    // Same contract as the native kui::VirtualListConfig. `row` in bindRow / unbindRow is the pooled element.
+    using CreateRowFn = std::function<RefPtr<Element>(Document*, u32 slot)>;
+    using BindRowFn = std::function<void(Element* row, u32 slot, u32 index)>;
+    using UnbindRowFn = std::function<void(Element* row, u32 slot)>;
+    CreateRowFn createRow;
+    BindRowFn bindRow;
+    UnbindRowFn unbindRow;
 };
 
 namespace detail {
@@ -144,28 +160,51 @@ public:
 
     void setup(Element* container, const VirtualListConfig& config) {
         const auto docState = container ? container->wrapperState() : nullptr;
-        if (!docState || !config.renderItem) throw Error(KUI_ERR_INVALID_ARG, "VirtualList::setup");
+        const bool pooled = config.createRow && config.bindRow;
+        if (!docState || (!config.renderItem && !pooled)) throw Error(KUI_ERR_INVALID_ARG, "VirtualList::setup");
         reset();
         auto* state = new State{config, docState->owner};
-        KuiCVirtualListConfig c{};
-        c.total_items = config.totalItems;
-        c.item_height = config.itemHeight;
-        c.overscan = config.overscan;
-        c.recycle_pool_max = config.recyclePoolMax;
-        c.scroll_unit = detail::scrollUnitToC(config.scrollUnit);
-        c.enable_keyboard = config.enableKeyboard ? 1 : 0;
-        c.render_item = &VirtualList::render;
-        if (config.heightForItem) c.height_for_item = &VirtualList::height;
-        if (config.onFocusChange) c.on_focus_change = &VirtualList::focus;
-        if (config.onActivate) c.on_activate = &VirtualList::activate;
-        c.user_data = state;
-        c.release_fn = &State::release;
-        const KuiStatus status = kui_virtual_list_create(container->cHandle(), &c, &raw_);
+        KuiStatus status;
+        if (pooled) {
+            // Pool mode wins over renderItem when both are set (native: createRow + bindRow select it).
+            KuiCVirtualListPoolConfig c{};
+            c.total_items = config.totalItems;
+            c.item_height = config.itemHeight;
+            c.overscan = config.overscan;
+            c.scroll_unit = detail::scrollUnitToC(config.scrollUnit);
+            c.enable_keyboard = config.enableKeyboard ? 1 : 0;
+            c.create_row = &VirtualList::createRow;
+            c.bind_row = &VirtualList::bindRow;
+            if (config.unbindRow) c.unbind_row = &VirtualList::unbindRow;
+            if (config.onFocusChange) c.on_focus_change = &VirtualList::focus;
+            if (config.onActivate) c.on_activate = &VirtualList::activate;
+            c.user_data = state;
+            c.release_fn = &State::release;
+            status = kui_virtual_list_create_pooled(container->cHandle(), &c, &raw_);
+        } else {
+            KuiCVirtualListConfig c{};
+            c.total_items = config.totalItems;
+            c.item_height = config.itemHeight;
+            c.overscan = config.overscan;
+            c.recycle_pool_max = config.recyclePoolMax;
+            c.scroll_unit = detail::scrollUnitToC(config.scrollUnit);
+            c.enable_keyboard = config.enableKeyboard ? 1 : 0;
+            c.render_item = &VirtualList::render;
+            if (config.heightForItem) c.height_for_item = &VirtualList::height;
+            if (config.onFocusChange) c.on_focus_change = &VirtualList::focus;
+            if (config.onActivate) c.on_activate = &VirtualList::activate;
+            c.user_data = state;
+            c.release_fn = &State::release;
+            status = kui_virtual_list_create(container->cHandle(), &c, &raw_);
+        }
         if (status != KUI_OK) delete state;
         detail::check(status, "VirtualList::setup");
         state_ = state;
         container_ = container;
     }
+    // Dataset changes keep the focused index valid (same rules as the native VirtualList): the focus moves with
+    // its row; a removed focused row hands the focus to the first surviving row after the removed range (clamped
+    // to the last row, -1 when empty); setTotalItems only clamps. onFocusChange(old, new) fires when it changes.
     void setTotalItems(u32 count) { call(kui_virtual_list_set_total_items(raw_, count), "VirtualList::setTotalItems"); }
     void insertItems(u32 index, u32 count) {
         call(kui_virtual_list_insert_items(raw_, index, count), "VirtualList::insertItems");
@@ -178,6 +217,16 @@ public:
         refresh();
     }
     void refresh() { call(kui_virtual_list_refresh(raw_), "VirtualList::refresh"); }
+    // Re-renders only row `index` (pool mode: bindRow again on its slot); a no-op when it is not rendered.
+    void refreshIndex(u32 index) { call(kui_virtual_list_refresh_index(raw_, index), "VirtualList::refreshIndex"); }
+    // Data index of the rendered row that is, or contains, `element`; -1 when it is not inside a rendered row.
+    i64 indexOfElement(const Element* element) const {
+        if (!raw_ || !element) return -1;
+        int64_t index = -1;
+        detail::check(kui_virtual_list_index_of_element(raw_, element->cHandle(), &index),
+                      "VirtualList::indexOfElement");
+        return index;
+    }
     void scrollToIndex(u32 index) { call(kui_virtual_list_scroll_to_index(raw_, index), "VirtualList::scrollToIndex"); }
     void scrollToTop() { call(kui_virtual_list_scroll_to_top(raw_), "VirtualList::scrollToTop"); }
     void scrollToBottom() { call(kui_virtual_list_scroll_to_bottom(raw_), "VirtualList::scrollToBottom"); }
@@ -188,7 +237,13 @@ public:
     f32 totalHeight() const { return state().total_height; }
     u32 totalItems() const { return state().total_items; }
     f32 itemHeight() const { return state().item_height; }
-    u32 recyclePoolSize() const { return state().recycle_pool_size; }
+    u32 recyclePoolSize() const { return state().recycle_pool_size; }  // deprecated since 3.62.0: always 0
+    bool poolMode() const { return stats_().pool_mode != 0; }
+    u32 poolSize() const { return stats_().pool_size; }
+    VirtualListStats stats() const {
+        const KuiCVirtualListStats s = stats_();
+        return VirtualListStats{s.rows_created, s.row_binds, s.window_updates};
+    }
     bool isVariableHeight() const { return state_ && state_->config.heightForItem; }
     ScrollUnit scrollUnit() const { return detail::scrollUnitFromC(state().scroll_unit); }
     void setScrollUnit(ScrollUnit unit) {
@@ -222,6 +277,11 @@ private:
         if (raw_) detail::check(kui_virtual_list_get_state(raw_, &s), "VirtualList::state");
         return s;
     }
+    KuiCVirtualListStats stats_() const {
+        KuiCVirtualListStats s{};
+        if (raw_) detail::check(kui_virtual_list_get_stats(raw_, &s), "VirtualList::stats");
+        return s;
+    }
     static KuiElement* render(KuiDocument*, uint32_t index, void* userData) noexcept {
         auto* state = static_cast<State*>(userData);
         try {
@@ -231,6 +291,30 @@ private:
         } catch (...) {
             return nullptr;
         }
+    }
+    static KuiElement* createRow(KuiDocument*, uint32_t slot, void* userData) noexcept {
+        auto* state = static_cast<State*>(userData);
+        try {
+            const RefPtr<Element> element = state->config.createRow(state->document, slot);
+            if (!element || kui_element_retain(element->cHandle()) != KUI_OK) return nullptr;
+            return element->cHandle();  // KUI takes this reference
+        } catch (...) {
+            return nullptr;
+        }
+    }
+    static void bindRow(KuiElement* row, uint32_t slot, uint32_t index, void* userData) noexcept {
+        auto* state = static_cast<State*>(userData);
+        try {
+            if (Element* element = state->document->wrapperState()->borrow(row))
+                state->config.bindRow(element, slot, index);
+        } catch (...) {}
+    }
+    static void unbindRow(KuiElement* row, uint32_t slot, void* userData) noexcept {
+        auto* state = static_cast<State*>(userData);
+        try {
+            if (Element* element = state->document->wrapperState()->borrow(row))
+                state->config.unbindRow(element, slot);
+        } catch (...) {}
     }
     static float height(uint32_t index, void* userData) noexcept {
         try { return static_cast<State*>(userData)->config.heightForItem(index); }

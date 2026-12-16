@@ -1,2 +1,3 @@
 add_executable(native_platform_04_file_dialog main.cpp)
 target_link_libraries(native_platform_04_file_dialog PRIVATE kui)
+kui_example_page(native_platform_04_file_dialog)

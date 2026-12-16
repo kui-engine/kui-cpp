@@ -1,2 +1,3 @@
 add_executable(native_extension_04_dom_observer main.cpp)
 target_link_libraries(native_extension_04_dom_observer PRIVATE kui)
+kui_example_page(native_extension_04_dom_observer)

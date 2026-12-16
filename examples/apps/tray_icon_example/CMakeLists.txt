@@ -1,0 +1,3 @@
+add_executable(kui_tray_icon_example main.cpp)
+target_link_libraries(kui_tray_icon_example PRIVATE kui)
+kui_example_page(kui_tray_icon_example)

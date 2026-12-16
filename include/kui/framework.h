@@ -738,8 +738,11 @@ private:
             entry.target = detail::shareElement(state, e.target).get();
             entry.contentBoxSize = {e.content_width, e.content_height};
             entry.borderBoxSize = {e.border_width, e.border_height};
-            entry.contentRectX = e.content_x;
-            entry.contentRectY = e.content_y;
+            // The C ABI's content_x / content_y are the offset inside the border box (border + padding);
+            // the native entry's contentRectX / Y follow W3C contentRect (padding only). Take the border
+            // off again so the Wrapper keeps the native meaning (clientLeft / clientTop = border widths).
+            entry.contentRectX = e.content_x - (entry.target ? entry.target->clientLeft() : 0.0f);
+            entry.contentRectY = e.content_y - (entry.target ? entry.target->clientTop() : 0.0f);
             entry.contentRectWidth = e.content_width;
             entry.contentRectHeight = e.content_height;
             out.push_back(entry);

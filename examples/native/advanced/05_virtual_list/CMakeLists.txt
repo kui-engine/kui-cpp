@@ -1,2 +1,3 @@
 add_executable(native_advanced_05_virtual_list main.cpp)
 target_link_libraries(native_advanced_05_virtual_list PRIVATE kui)
+kui_example_page(native_advanced_05_virtual_list)

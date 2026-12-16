@@ -1,2 +1,3 @@
 add_executable(native_layout_08_percentage_sizing main.cpp)
 target_link_libraries(native_layout_08_percentage_sizing PRIVATE kui)
+kui_example_page(native_layout_08_percentage_sizing)

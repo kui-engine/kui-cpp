@@ -1,134 +1,188 @@
-// ===========================================================================
-// 11_anchored_popup — Imperative anchored positioning (popover-style).
-//
-//   KUI-010  anchored popup positioning API
-//   SDK 3.13.0
-//
-// KUI-010 ships NOT a "Popup class" but a one-shot DOM method that anchors an
-// ordinary element (your floating panel) to an anchor element, resolving
-// viewport collisions (flip + clamp) like CSS Anchor Positioning / the Popover
-// API — without the full CSS surface:
-//
-//   Element::positionRelativeTo(const Element* anchor,
-//                               const String& placement,
-//                               const PositioningOptions& opts = {});
-//
-//   placement = "<side>" or "<side>-<align>"
-//     side  : top | bottom | left | right   (default bottom)
-//     align : start | center | end          (default center, cross axis)
-//   PositioningOptions { flip=true, clampToViewport=true, offset=0, viewportMargin=8 }
-//
-// Source references:
-//   include/kui/dom/element.h:246-274   (API + contract)
-//   src/dom/element.cpp:1352-1459        (implementation; forces a sync reflow)
-//
-// The floating element should be position:fixed (left/top become viewport
-// coordinates).  positionRelativeTo forces a synchronous reflow first, so a
-// freshly shown popup positions correctly in the same tick.  It is a no-op
-// while the popup is display:none (offsetWidth/Height == 0) — show it first,
-// then call positionRelativeTo.
-// ===========================================================================
-
+// 锚定浮层定位：演示 Element::positionRelativeTo(锚点, placement, PositioningOptions) 这一个一次性的方法。浮层 #popup 是普通的 position: fixed 元素，初始 display: none；
+// 点舞台里的锚点按钮（五个：四角加中间）时宿主先把浮层显示出来（display: none 时它没有排版盒，定位是空操作），再调 positionRelativeTo——引擎按 placement（"<边>" 或
+// "<边>-<对齐>"，边 top / bottom / left / right，对齐 start / center / end，省略对齐就是 center）把 left / top 写进它的内联样式，放不下就翻到对面一侧（flip），再夹进视口（clamp，
+// 离视口边缘至少 margin 像素），锚点与浮层之间留 offset 像素。右边可以换边与对齐、开关翻转与夹紧、拖 offset 与 margin 两个滑块；浮层打开着时每次改动都立刻重新定位。
+// Result 读回的不是宿主自己算的而是引擎定位之后的真实几何：浮层与锚点的包围盒比出浮层「落在锚点的哪一侧」（top / bottom / left / right，都挨不上是 overlap）、
+// 是否被翻转（落点与请求的边不同）、左上角坐标。再点同一个锚点、按 Esc、点舞台空白处都关闭；点锚点 / 浮层 / 右边控件区（带 keep 类）不关。
+// 锚点按钮带 aria-haspopup / aria-expanded（打开的那个是 true）。
+// 页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
-#include <kui/event/event.h>
+
+#include <cmath>
 #include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/component/11_anchored_popup";
+const char* const kAnchors[] = {"aTL", "aTR", "aC", "aBL", "aBR"};
+
+struct State {
+    kui::Document* doc = nullptr;
+    std::string anchor;                 // 当前打开的锚点按钮 id，空 = 关着
+    std::string side = "bottom";
+    std::string align = "start";
+    bool flip = true;
+    bool clamp = true;
+    int offset = 6;
+    int margin = 8;
+};
+
+State g;
+
+kui::Element* byId(const char* id) { return g.doc->getElementById(id); }
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = g.doc->getElementById(id)) element->setTextContent(text);
+}
+
+// 省略对齐就是 center（引擎的默认），所以 Center 对齐写成只有边。
+std::string placement() { return g.align == "center" ? g.side : g.side + "-" + g.align; }
+
+void showResult(kui::Element* anchor, kui::Element* popup) {
+    const kui::Rect a = anchor->boundingClientRect();
+    const kui::Rect p = popup->boundingClientRect();
+    const float eps = 1.0f;
+    const char* landed = "overlap";
+    if (p.y + p.height <= a.y + eps) landed = "top";
+    else if (p.y >= a.y + a.height - eps) landed = "bottom";
+    else if (p.x + p.width <= a.x + eps) landed = "left";
+    else if (p.x >= a.x + a.width - eps) landed = "right";
+    const bool flipped = std::string(landed) != g.side && std::string(landed) != "overlap";
+    setText("resAnchor", std::string(anchor->getAttribute("data-name")));
+    setText("resPlace", placement());
+    setText("resSide", std::string(landed) + (flipped ? " (flipped)" : ""));
+    setText("resPos", std::to_string(std::lround(p.x)) + ", " + std::to_string(std::lround(p.y)));
+}
+
+// 打开 / 重新定位：先显示（display: none 时 positionRelativeTo 是空操作），再定位，再读回。
+void reposition() {
+    if (g.anchor.empty()) return;
+    auto* anchor = byId(g.anchor.c_str());
+    auto* popup = byId("popup");
+    popup->style()->setProperty("display", "block");
+    kui::Element::PositioningOptions options;
+    options.flip = g.flip;
+    options.clampToViewport = g.clamp;
+    options.offset = static_cast<float>(g.offset);
+    options.viewportMargin = static_cast<float>(g.margin);
+    popup->positionRelativeTo(anchor, placement(), options);
+    setText("ppPlace", placement());
+    showResult(anchor, popup);
+}
+
+void closePopup() {
+    g.anchor.clear();
+    byId("popup")->style()->setProperty("display", "none");
+    for (const char* id : kAnchors) byId(id)->setAttribute("aria-expanded", "false");
+    for (const char* id : {"resAnchor", "resPlace", "resSide", "resPos"}) setText(id, "-");
+}
+
+void openAt(const std::string& id) {
+    if (g.anchor == id) {   // 再点同一个锚点：关闭
+        closePopup();
+        return;
+    }
+    for (const char* other : kAnchors) byId(other)->setAttribute("aria-expanded", id == other ? "true" : "false");
+    g.anchor = id;
+    reposition();
+}
+
+void refreshControls() {
+    for (const char* side : {"top", "bottom", "left", "right"}) {
+        std::string id = std::string("side") + static_cast<char>(side[0] - 'a' + 'A') + (side + 1);
+        byId(id.c_str())->setAttribute("aria-pressed", g.side == side ? "true" : "false");
+    }
+    for (const char* align : {"start", "center", "end"}) {
+        std::string id = std::string("align") + static_cast<char>(align[0] - 'a' + 'A') + (align + 1);
+        byId(id.c_str())->setAttribute("aria-pressed", g.align == align ? "true" : "false");
+    }
+}
+
+int sliderValue(const char* id) {
+    const std::string text = kui::examples::controlValue(byId(id));
+    return text.empty() ? 0 : std::stoi(text);
+}
+
+} // namespace
 
 int main() {
     kui::Platform::init();
+
     auto window = kui::Window::create({
-        .title  = "KUI — Anchored Popup (KUI-010)",
-        .width  = 760,
-        .height = 560,
+        .title  = "KUI — Anchored Popup",
+        .width  = 800,
+        .height = 600,
     });
+    kui::examples::TestHooks hooks(*window);
 
     auto* doc = window->document();
-    doc->loadHTML(R"HTML(
-<!DOCTYPE html><html><head><style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:#f1f5f9;color:#1e293b;padding:24px;height:100vh}
-h2{font-size:17px;margin-bottom:6px}
-.hint{font-size:13px;color:#64748b;margin-bottom:20px}
-.grid{display:flex;flex-wrap:wrap;gap:14px;max-width:560px}
-.anchor{padding:10px 18px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-size:13px;font-weight:600;cursor:pointer}
-.anchor:hover{background:#2563eb}
-.spacer{height:160px}
-.corner{position:fixed;bottom:24px;right:24px}
-/* 浮层:position:fixed,初始隐藏。positionRelativeTo 会写内联 left/top。 */
-.popup{position:fixed;display:none;z-index:50;background:#0f172a;color:#e2e8f0;padding:12px 16px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:13px;max-width:240px;line-height:1.5}
-.popup b{color:#93c5fd}
-</style></head><body>
-<h2>锚定浮层定位 (KUI-010)</h2>
-<p class="hint">点击任意按钮,在其旁弹出锚定浮层;越界自动翻转(flip)并夹紧到视口内(clamp)。再次点击同一按钮关闭。</p>
-<div class="grid">
-  <button class="anchor" id="a-bottom"   data-place="bottom-start">bottom-start ↓</button>
-  <button class="anchor" id="a-top"      data-place="top">top ↑</button>
-  <button class="anchor" id="a-right"    data-place="right-start">right-start →</button>
-  <button class="anchor" id="a-left"     data-place="left">left ←</button>
-</div>
-<div class="spacer"></div>
-<button class="anchor corner" id="a-corner" data-place="bottom-end">右下角按钮(测试 flip/clamp)</button>
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
 
-<div class="popup" id="popup">
-  <b>锚定浮层</b><br>placement: <span id="pp-place">-</span><br>
-  通过 <code>positionRelativeTo</code> 一次性定位。
-</div>
-</body></html>
-    )HTML");
+    g.doc = doc;
 
-    auto* popup    = doc->getElementById("popup");
-    auto* ppPlace  = doc->getElementById("pp-place");
+    for (const char* id : kAnchors) {
+        const std::string anchorId = id;
+        byId(id)->addEventListener("click", [anchorId](kui::Event&) { openAt(anchorId); });
+    }
 
-    // 当前打开的锚点 id,用于再次点击同一按钮时切换关闭。
-    auto openAnchorId = std::make_shared<std::string>("");
-
-    auto hidePopup = [popup, openAnchorId]() {
-        popup->style()->setProperty("display", "none");
-        *openAnchorId = "";
-    };
-
-    auto wireAnchor = [&](const char* id) {
-        auto* btn = doc->getElementById(id);
-        if (!btn) return;
-        std::string anchorId = id;
-        btn->addEventListener("click",
-            [popup, ppPlace, btn, anchorId, openAnchorId, hidePopup](kui::Event&) {
-                // 再次点同一按钮 → 关闭。
-                if (*openAnchorId == anchorId) { hidePopup(); return; }
-
-                const std::string place = btn->getAttribute("data-place");
-                ppPlace->setTextContent(place);
-
-                // 先显示(否则 offsetWidth/Height==0,positionRelativeTo 为 no-op)。
-                popup->style()->setProperty("display", "block");
-
-                kui::Element::PositioningOptions opts;  // flip=true, clamp=true 默认
-                opts.offset = 6.0f;
-                popup->positionRelativeTo(btn, place, opts);
-
-                *openAnchorId = anchorId;
-            });
-    };
-
-    wireAnchor("a-bottom");
-    wireAnchor("a-top");
-    wireAnchor("a-right");
-    wireAnchor("a-left");
-    wireAnchor("a-corner");
-
-    // 点击空白处(documentElement,且非锚点/浮层)关闭浮层。
-    doc->documentElement()->addEventListener("click",
-        [popup, openAnchorId, hidePopup](kui::Event& e) {
-            if (openAnchorId->empty()) return;
-            auto* t = e.target();
-            // 命中锚点按钮或浮层内部时不关闭(按钮自身的处理器已处理)。
-            for (kui::Node* n = t; n; n = n->parentNode()) {
-                if (n == popup) return;
-                if (auto* el = n->isElement() ? static_cast<kui::Element*>(n) : nullptr) {
-                    if (el->hasClass("anchor")) return;
-                }
-            }
-            hidePopup();
+    for (const char* side : {"top", "bottom", "left", "right"}) {
+        std::string id = std::string("side") + static_cast<char>(side[0] - 'a' + 'A') + (side + 1);
+        const std::string value = side;
+        byId(id.c_str())->addEventListener("click", [value](kui::Event&) {
+            g.side = value;
+            refreshControls();
+            reposition();
         });
+    }
+    for (const char* align : {"start", "center", "end"}) {
+        std::string id = std::string("align") + static_cast<char>(align[0] - 'a' + 'A') + (align + 1);
+        const std::string value = align;
+        byId(id.c_str())->addEventListener("click", [value](kui::Event&) {
+            g.align = value;
+            refreshControls();
+            reposition();
+        });
+    }
+    byId("flip")->addEventListener("change", [](kui::Event&) {
+        g.flip = kui::examples::controlChecked(byId("flip"));
+        reposition();
+    });
+    byId("clamp")->addEventListener("change", [](kui::Event&) {
+        g.clamp = kui::examples::controlChecked(byId("clamp"));
+        reposition();
+    });
+    byId("offset")->addEventListener("input", [](kui::Event&) {
+        g.offset = sliderValue("offset");
+        setText("offsetVal", std::to_string(g.offset));
+        reposition();
+    });
+    byId("margin")->addEventListener("input", [](kui::Event&) {
+        g.margin = sliderValue("margin");
+        setText("marginVal", std::to_string(g.margin));
+        reposition();
+    });
+
+    // 点锚点 / 浮层 / 右边控件区（都带 keep 类）以外的地方，或按 Esc：关闭。
+    doc->documentElement()->addEventListener("click", [](kui::Event& e) {
+        if (g.anchor.empty()) return;
+        auto* target = kui::examples::eventTarget(e);
+        if (target && target->closest(".keep")) return;
+        closePopup();
+    });
+    doc->documentElement()->addEventListener("keydown", [](kui::Event& e) {
+        if (!g.anchor.empty() && static_cast<kui::KeyboardEvent&>(e).key() == "Escape") closePopup();
+    });
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    byId("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
 
     return kui::Platform::run();
 }

@@ -1,2 +1,3 @@
 add_executable(native_effects_01_css_filters main.cpp)
 target_link_libraries(native_effects_01_css_filters PRIVATE kui)
+kui_example_page(native_effects_01_css_filters)

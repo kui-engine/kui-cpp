@@ -59,6 +59,22 @@ inline void popupMenuTrampoline(uint32_t id, void* user_data) {
     }
 }
 
+// The inspect callback (EventDispatcher::setInspectCallback): lives in the C layer until it is replaced, cleared or
+// the document goes away; the element handle the C layer lends is wrapped through the document's element cache.
+struct InspectBox {
+    std::function<void(Element*, f32, f32)> callback;
+    std::weak_ptr<DocumentState> state;
+};
+inline void inspectTrampoline(KuiElement* element, float x, float y, void* user_data) {
+    auto* box = static_cast<InspectBox*>(user_data);
+    const auto state = box->state.lock();
+    if (!state || !box->callback) return;
+    try {
+        box->callback(state->borrow(element), x, y);
+    } catch (...) {
+    }
+}
+
 }  // namespace detail
 
 class PopupManager {
@@ -147,7 +163,7 @@ private:
 };
 
 // --- Event dispatcher (the part exposed through the C ABI) ---------------------------
-// 原生 EventDispatcher 的输入派发由窗口驱动，Wrapper 只提供经 C ABI 暴露的设置：内置默认右键菜单的开关。
+// 原生 EventDispatcher 的输入派发由窗口驱动，Wrapper 只提供经 C ABI 暴露的设置：内置默认右键菜单的开关与检查器模式（Inspect Element）。
 class EventDispatcher {
 public:
     explicit EventDispatcher(Document* document) : document_(document) {}
@@ -164,6 +180,34 @@ public:
         detail::check(kui_document_get_default_context_menu_enabled(raw(), &enabled),
                       "EventDispatcher::isDefaultContextMenuEnabled");
         return enabled != 0;
+    }
+
+    // 检查器模式（与原生相同）：开了之后右键出「Inspect Element」，选中时调 setInspectCallback 设的回调，参数是
+    // 右键的元素与右键位置。回调通常起窗口的 DevTools、打开浏览器并推送元素（DevToolsServer::launchBrowser /
+    // pushInspectElement）。回调在主线程执行；Element* 只在回调期间有效（右键之后元素可能已被摘出文档）。
+    // 开关与回调随 loadHTML 保留、随文档销毁；nullptr 清除回调。
+    using InspectCallback = std::function<void(Element*, f32, f32)>;
+    void setInspectorEnabled(bool enabled) {
+        detail::check(kui_document_set_inspector_enabled(raw(), enabled ? 1 : 0), "EventDispatcher::setInspectorEnabled");
+    }
+    bool isInspectorEnabled() const {
+        int enabled = 0;
+        detail::check(kui_document_get_inspector_enabled(raw(), &enabled), "EventDispatcher::isInspectorEnabled");
+        return enabled != 0;
+    }
+    void setInspectCallback(InspectCallback callback) {
+        if (!callback) {
+            detail::check(kui_document_set_inspect_callback(raw(), nullptr, nullptr, nullptr),
+                          "EventDispatcher::setInspectCallback");
+            return;
+        }
+        auto* box = new detail::InspectBox{std::move(callback), document_->wrapperState()};
+        const KuiStatus status = kui_document_set_inspect_callback(
+            raw(), detail::inspectTrampoline, box, detail::deleteCallback<detail::InspectBox>);
+        if (status != KUI_OK) {
+            delete box;
+            detail::check(status, "EventDispatcher::setInspectCallback");
+        }
     }
 
 private:

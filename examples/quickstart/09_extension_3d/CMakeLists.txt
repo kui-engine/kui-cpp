@@ -1,0 +1,3 @@
+add_executable(kui_quickstart_09_extension_3d main.cpp)
+target_link_libraries(kui_quickstart_09_extension_3d PRIVATE kui)
+kui_example_page(kui_quickstart_09_extension_3d)

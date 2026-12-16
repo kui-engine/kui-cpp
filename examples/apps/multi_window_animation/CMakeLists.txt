@@ -1,0 +1,3 @@
+add_executable(kui_multi_window_animation main.cpp)
+target_link_libraries(kui_multi_window_animation PRIVATE kui)
+kui_example_page(kui_multi_window_animation)

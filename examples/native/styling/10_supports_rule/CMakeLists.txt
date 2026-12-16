@@ -1,2 +1,3 @@
 add_executable(native_styling_10_supports_rule main.cpp)
 target_link_libraries(native_styling_10_supports_rule PRIVATE kui)
+kui_example_page(native_styling_10_supports_rule)

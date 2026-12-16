@@ -1,2 +1,3 @@
 add_executable(native_layout_05_aspect_ratio main.cpp)
 target_link_libraries(native_layout_05_aspect_ratio PRIVATE kui)
+kui_example_page(native_layout_05_aspect_ratio)

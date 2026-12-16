@@ -1,2 +1,3 @@
 add_executable(native_platform_03_clipboard main.cpp)
 target_link_libraries(native_platform_03_clipboard PRIVATE kui)
+kui_example_page(native_platform_03_clipboard)

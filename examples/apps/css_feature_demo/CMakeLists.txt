@@ -1,0 +1,3 @@
+add_executable(kui_css_feature_demo main.cpp)
+target_link_libraries(kui_css_feature_demo PRIVATE kui)
+kui_example_page(kui_css_feature_demo)

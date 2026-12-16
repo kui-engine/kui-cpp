@@ -22,7 +22,7 @@ int main() {
     // 这条断言确认 Wrapper 编译时看到的是当前 C SDK 头，而不是残留的旧头。
     // MINOR 字面量是版本载体，由 release_sdk_full.py 的 sync_c_api_version()
     // 随根 VERSION 一起改写；不要手工让它漂移。
-    static_assert(KUI_C_API_VERSION_MINOR == 61);
+    static_assert(KUI_C_API_VERSION_MINOR == 62);
 
     auto document = kui::Document::create();
     document->loadHTML(
@@ -45,6 +45,13 @@ int main() {
 
     button->style()->setProperty("width", "120px");
     CHECK(button->style()->getPropertyValue("width") == "120px", "inline style");
+    // CSSOM writes are mirrored into the style attribute (3.61.9): getAttribute / cloneNode see them.
+    CHECK(button->getAttribute("style") == "width: 120px;", "inline style is reflected into the style attribute");
+    CHECK(button->getAttribute("style") == button->style()->cssText(), "attribute equals cssText");
+    button->style()->removeProperty("width");
+    CHECK(button->hasAttribute("style") && button->getAttribute("style").empty(),
+          "removing the last declaration leaves an empty style attribute");
+    button->style()->setProperty("width", "120px");
     button->setTextContent("Run");
     CHECK(button->textContent() == "Run", "textContent");
 

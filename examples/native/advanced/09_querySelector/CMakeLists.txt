@@ -1,2 +1,3 @@
 add_executable(native_advanced_09_querySelector main.cpp)
 target_link_libraries(native_advanced_09_querySelector PRIVATE kui)
+kui_example_page(native_advanced_09_querySelector)

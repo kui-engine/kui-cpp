@@ -1,2 +1,3 @@
 add_executable(native_script_02_lua_dom main.cpp)
 target_link_libraries(native_script_02_lua_dom PRIVATE kui)
+kui_example_page(native_script_02_lua_dom)

@@ -1,0 +1,3 @@
+add_executable(kui_quickstart_07_http_client main.cpp)
+target_link_libraries(kui_quickstart_07_http_client PRIVATE kui)
+kui_example_page(kui_quickstart_07_http_client)

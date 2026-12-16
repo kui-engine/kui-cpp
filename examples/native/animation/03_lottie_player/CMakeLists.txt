@@ -1,2 +1,3 @@
 add_executable(native_animation_03_lottie_player main.cpp)
 target_link_libraries(native_animation_03_lottie_player PRIVATE kui)
+kui_example_page(native_animation_03_lottie_player)

@@ -1,40 +1,120 @@
+// 文字在盒子里怎么换行、放不下怎么办：#wbox 是被切换的盒子（宽度由滑块定，字号 13px、行高 20px 写死，所以行数 = 内容高度 ÷ 20）。控件改 overflow-wrap / word-break / white-space，
+// 以及「放不下时」的处理（全部显示 / overflow: hidden / 再加 text-overflow: ellipsis / max-height 截成两行）。
+// 宿主把这些写成内联样式，再读引擎排好版之后的真实结果：一共排了几行、文字是否比盒子宽（scrollWidth）、是否比盒子高（scrollHeight）。
+// 页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
+#include <kui/event/event.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/styling/07_word_wrap";
+
+struct State {
+    kui::Document* doc = nullptr;
+    std::string sample = "prose";
+    int width = 200;
+    std::string wrap = "normal";
+    std::string brk = "normal";
+    std::string space = "normal";
+    std::string cut = "show";
+};
+
+State g;
+
+kui::Element* byId(const char* id) { return g.doc->getElementById(id); }
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = byId(id)) element->setTextContent(text);
+}
+
+int rounded(float value) { return static_cast<int>(std::lround(value)); }
+
+std::string num(int value) { return std::to_string(value); }
+
+// 三个样例文字：短单词（正常换行）、整段只有一个超长单词、整段只有一长串校验码。
+std::string sampleText(const std::string& key) {
+    if (key == "word") return "Supercalifragilisticexpialidocious";
+    if (key == "hash") return "a3f9c2e8b1d04567a3f9c2e8b1d04567a3f9c2e8b1d04567";
+    return "The quick brown fox jumps over the lazy dog while the sun sets slowly behind the hills.";
+}
+
+// 读引擎排好版之后的真实结果：scrollHeight 含上下内边距各 8px，行数 = (scrollHeight - 16) / 20。
+void refresh() {
+    auto* box = byId("wbox");
+    const int scrollW = rounded(box->scrollWidth());
+    const int clientW = rounded(box->clientWidth());
+    const int scrollH = rounded(box->scrollHeight());
+    const int clientH = rounded(box->clientHeight());
+    setText("rLines", num(rounded((static_cast<float>(scrollH) - 16.0f) / 20.0f)));
+    setText("rWide", scrollW > clientW ? "yes, by " + num(scrollW - clientW) + " px" : "no");
+    setText("rTall", scrollH > clientH ? "yes, by " + num(scrollH - clientH) + " px" : "no");
+}
+
+// 把状态写成内联样式，再读回来。
+void update() {
+    auto* box = byId("wbox");
+    box->setTextContent(sampleText(g.sample));
+    auto* style = box->style();
+    style->setProperty("width", num(g.width) + "px");
+    style->setProperty("overflow-wrap", g.wrap);
+    style->setProperty("word-break", g.brk);
+    style->setProperty("white-space", g.space);
+    style->setProperty("overflow", g.cut == "show" ? "visible" : "hidden");
+    style->setProperty("text-overflow", g.cut == "ellipsis" ? "ellipsis" : "clip");
+    style->setProperty("max-height", g.cut == "clamp" ? "58px" : "none");
+    refresh();
+}
+
+void bindSelect(const char* id, std::string State::*member) {
+    byId(id)->addEventListener("change", [id, member](kui::Event&) {
+        g.*member = kui::examples::controlValue(byId(id));
+        update();
+    });
+}
+
+} // namespace
+
 int main() {
     kui::Platform::init();
-    auto window = kui::Window::create({.title = "KUI — Word Wrap", .width = 800, .height = 600});
+
+    auto window = kui::Window::create({
+        .title  = "KUI — Word Wrap",
+        .width  = 800,
+        .height = 600,
+    });
+    kui::examples::TestHooks hooks(*window);
+
     auto* doc = window->document();
-    doc->loadHTML(R"HTML(
-<!DOCTYPE html><html><head><style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{padding:24px;font-family:"Segoe UI",sans-serif;background:#f8fafc}
-h2{color:#1e293b;margin-bottom:16px}
-.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
-.card{background:white;border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
-.card h3{font-size:13px;color:#64748b;margin-bottom:10px}
-.box{width:200px;padding:12px;background:#f1f5f9;border-radius:8px;font-size:13px;color:#475569;line-height:1.5;margin-bottom:8px;border:1px solid #e2e8f0}
-.tag{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;background:#dbeafe;color:#1e40af;margin-top:4px}
-</style></head><body>
-<h2>Word Wrap & Overflow</h2>
-<div class="grid">
-<div class="card"><h3>overflow-wrap: normal</h3>
-<div class="box" style="overflow-wrap:normal">Superlongwordwithoutbreaks overflows the container edge.</div>
-<div class="tag">overflow-wrap: normal</div></div>
-<div class="card"><h3>overflow-wrap: break-word</h3>
-<div class="box" style="overflow-wrap:break-word">Superlongwordwithoutbreaks will break inside the word.</div>
-<div class="tag">overflow-wrap: break-word</div></div>
-<div class="card"><h3>white-space: nowrap</h3>
-<div class="box" style="white-space:nowrap;overflow:hidden">This text stays on one line and overflows.</div>
-<div class="tag">white-space: nowrap</div></div>
-<div class="card"><h3>text-overflow: ellipsis</h3>
-<div class="box" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Long text truncated with ellipsis when overflowing container.</div>
-<div class="tag">text-overflow: ellipsis</div></div>
-<div class="card"><h3>word-break: break-all</h3>
-<div class="box" style="word-break:break-all">CSSWordBreakAllowsBreakingAtAnyCharacter position.</div>
-<div class="tag">word-break: break-all</div></div>
-<div class="card"><h3>Max-height clamp</h3>
-<div class="box" style="max-height:72px;overflow:hidden">Multi-line clamp: content exceeding max-height is clipped. Useful for card descriptions in list views. Extra text hidden.</div>
-<div class="tag">max-height + overflow</div></div>
-</div>
-</body></html>)HTML");
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
+
+    g.doc = doc;
+    update();
+
+    bindSelect("sample", &State::sample);
+    bindSelect("wrap", &State::wrap);
+    bindSelect("brk", &State::brk);
+    bindSelect("space", &State::space);
+    bindSelect("cut", &State::cut);
+    byId("width")->addEventListener("input", [](kui::Event&) {
+        g.width = std::atoi(kui::examples::controlValue(byId("width")).c_str());
+        setText("widthVal", num(g.width) + " px");
+        update();
+    });
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    byId("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
+
     return kui::Platform::run();
 }

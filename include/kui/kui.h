@@ -231,7 +231,7 @@ struct WindowConfig {
     u32 maxHeight = 0;
     bool resizable = true;
     bool decorated = true;
-    bool transparent = false;
+    bool transparent = false;   // per-pixel alpha window (page decides the shape; use with frameless). Not `opacity`.
     bool alwaysOnTop = false;
     bool maximized = false;
     bool centered = true;
@@ -245,6 +245,9 @@ struct WindowConfig {
 
 class Element;
 class Document;
+class CanvasRenderingContext2D;
+class NativeGLCanvas;
+struct NativeGLCanvasOptions;
 class ScriptEngine;
 class ExtensionManager;
 class CustomElementRegistry;
@@ -275,6 +278,11 @@ public:
         return clients;
     }
     void stop() { detail::check(kui_window_stop_devtools(window_), "DevToolsServer::stop"); }
+    // Inspect Element helpers (the server must be running). Native: DevToolsServer::pushInspectElement / launchBrowser.
+    // push: every connected DevTools client switches to the Elements panel and selects `element` (nothing happens
+    // while no client is connected). launch: opens url() in the default browser.
+    void pushInspectElement(Element* element);
+    void launchBrowser() { detail::check(kui_window_devtools_launch_browser(window_), "DevToolsServer::launchBrowser"); }
     // Turns the WebSocket token check on or off (off: any local client may connect).
     void setTokenAuth(bool enabled) {
         detail::check(kui_window_set_devtools_token_auth(window_, enabled ? 1 : 0), "DevToolsServer::setTokenAuth");
@@ -445,10 +453,12 @@ class MouseEvent : public Event {
 public:
     f32 clientX() const { f32 x = 0, y = 0; detail::check(kui_event_mouse_get_client_xy(raw_, &x, &y), "MouseEvent::clientX"); return x; }
     f32 clientY() const { f32 x = 0, y = 0; detail::check(kui_event_mouse_get_client_xy(raw_, &x, &y), "MouseEvent::clientY"); return y; }
+    // Client position plus the viewport (root element) scroll; inner scroll containers do not count.
     f32 pageX() const { f32 x = 0, y = 0; detail::check(kui_event_mouse_get_page_xy(raw_, &x, &y), "MouseEvent::pageX"); return x; }
     f32 pageY() const { f32 x = 0, y = 0; detail::check(kui_event_mouse_get_page_xy(raw_, &x, &y), "MouseEvent::pageY"); return y; }
     int button() const { int value = 0; detail::check(kui_event_mouse_get_button(raw_, &value), "MouseEvent::button"); return value; }
-    // Position relative to the target's padding box.
+    // Position relative to the target's padding box, in its untransformed space (2D transforms of the
+    // target and its ancestors are undone); equals pageX/Y when the target has no layout box.
     f32 offsetX() const { f32 x = 0, y = 0; detail::check(kui_event_mouse_get_offset_xy(raw_, &x, &y), "MouseEvent::offsetX"); return x; }
     f32 offsetY() const { f32 x = 0, y = 0; detail::check(kui_event_mouse_get_offset_xy(raw_, &x, &y), "MouseEvent::offsetY"); return y; }
     // mouseover / mouseout / mouseenter / mouseleave 的另一端；<kui-context-menu> 的 menu-open 里是被右键的元素。
@@ -488,68 +498,171 @@ public:
     bool shiftKey() const { int v = 0; detail::check(kui_event_key_get_modifiers(raw_, nullptr, &v, nullptr, nullptr), "KeyboardEvent::shiftKey"); return v != 0; }
     bool altKey() const { int v = 0; detail::check(kui_event_key_get_modifiers(raw_, nullptr, nullptr, &v, nullptr), "KeyboardEvent::altKey"); return v != 0; }
     bool metaKey() const { int v = 0; detail::check(kui_event_key_get_modifiers(raw_, nullptr, nullptr, nullptr, &v), "KeyboardEvent::metaKey"); return v != 0; }
+    // Legacy numeric fields, values as in a browser: keyCode is the virtual key code on keydown / keyup (65 for the A
+    // key whatever the case, 13 Enter, 27 Escape) and equals charCode on keypress; charCode is nonzero only on
+    // keypress (the produced character's UTF-16 code unit; 13 for Enter); which is the same value as keyCode.
+    std::uint32_t keyCode() const { std::uint32_t v = 0; detail::check(kui_event_key_get_key_code(raw_, &v), "KeyboardEvent::keyCode"); return v; }
+    std::uint32_t charCode() const { std::uint32_t v = 0; detail::check(kui_event_key_get_char_code(raw_, &v), "KeyboardEvent::charCode"); return v; }
+    std::uint32_t which() const { return keyCode(); }
 
 private:
     using Event::Event;
     template <typename> friend struct detail_listener_holder;
 };
 
+// 文本框 / 文本域的 beforeinput / input（以及 composition*）事件：data / inputType / isComposing，取值同浏览器的 InputEvent。
+// 删除、撤销 / 重做、换行这类不插入文字的编辑 data 是空串（浏览器里是 null）。其余事件（range / checkbox / 选择器的 input）
+// 是普通 Event，调用这些访问器会抛出 KUI_ERR_NOT_SUPPORTED。
+class InputEvent : public Event {
+public:
+    String data() const {
+        return detail::readString(
+            [this](char* buffer, std::size_t capacity, std::size_t* size) {
+                return kui_event_input_get_data(raw_, buffer, capacity, size);
+            }, "InputEvent::data");
+    }
+    // insertText / insertFromPaste / insertCompositionText / insertLineBreak / deleteContentBackward /
+    // deleteContentForward / deleteWordBackward / deleteWordForward / deleteByCut / historyUndo / historyRedo
+    String inputType() const {
+        return detail::readString(
+            [this](char* buffer, std::size_t capacity, std::size_t* size) {
+                return kui_event_input_get_input_type(raw_, buffer, capacity, size);
+            }, "InputEvent::inputType");
+    }
+    bool isComposing() const {
+        int v = 0;
+        detail::check(kui_event_input_get_is_composing(raw_, &v), "InputEvent::isComposing");
+        return v != 0;
+    }
+
+private:
+    using Event::Event;
+    template <typename> friend struct detail_listener_holder;
+};
+
+namespace detail {
+
+// A document whose last owner (its Window, the last Document wrapper) went from inside one of its own element
+// listeners: KUI is still dispatching in that document when the listener returns, so it is released from the event
+// loop after the dispatch (or by Platform::shutdown), never during it. The list is deliberately never destroyed:
+// whatever still waits when the process exits is left to the process (no KUI calls from static destructors).
+inline std::vector<std::shared_ptr<DocumentState>>& documentsReleasedAfterDispatch() noexcept {
+    static auto* pending = new std::vector<std::shared_ptr<DocumentState>>();
+    return *pending;
+}
+inline bool& releaseAfterDispatchPosted() noexcept {
+    static bool posted = false;
+    return posted;
+}
+inline void releaseDocumentsAfterDispatch(void* = nullptr) noexcept {
+    releaseAfterDispatchPosted() = false;
+    auto& pending = documentsReleasedAfterDispatch();
+    while (!pending.empty()) {
+        std::vector<std::shared_ptr<DocumentState>> batch;
+        batch.swap(pending);
+        batch.clear();  // the documents' teardown (wrappers, closures, kui_document_release) runs here
+    }
+}
+inline void forgetReleaseAfterDispatchPost(void*) noexcept { releaseAfterDispatchPosted() = false; }
+inline void releaseAfterDispatch(std::shared_ptr<DocumentState>& state) noexcept {
+    try {
+        documentsReleasedAfterDispatch().push_back(std::move(state));
+    } catch (...) {
+        return;  // out of memory: the caller's reference releases it right away instead
+    }
+    // Not posted (platform not initialised, or shut down): the documents wait for the next post or Platform::shutdown.
+    if (!releaseAfterDispatchPosted())
+        releaseAfterDispatchPosted() = kui_platform_post_to_main_thread(&releaseDocumentsAfterDispatch,
+                                                                        &forgetReleaseAfterDispatchPost,
+                                                                        nullptr) == KUI_OK;
+}
+
+}  // namespace detail
+
 struct detail_listener_holder_base {
-    explicit detail_listener_holder_base(std::shared_ptr<detail::DocumentState> state)
-        : document(std::move(state)) {}
+    // An element listener knows its document only weakly: the document's wrapper state owns the element wrappers and
+    // they own their listeners, so a strong reference here was a cycle that kept every document with an element
+    // listener alive until the process ended. A window listener has no document.
+    explicit detail_listener_holder_base(const std::shared_ptr<detail::DocumentState>& state)
+        : document(state), hasDocument(state != nullptr) {}
     virtual ~detail_listener_holder_base() = default;
     virtual void invoke(KuiEvent* event) noexcept = 0;
     static void trampoline(KuiEvent* event, void* userData) noexcept {
         static_cast<detail_listener_holder_base*>(userData)->invoke(event);
     }
-    std::shared_ptr<detail::DocumentState> document;
+    std::weak_ptr<detail::DocumentState> document;
+    bool hasDocument = false;
 };
 
 template <typename Fn>
 struct detail_listener_holder final : detail_listener_holder_base {
-    detail_listener_holder(std::shared_ptr<detail::DocumentState> state, Fn&& callback)
-        : detail_listener_holder_base(std::move(state)), fn(std::forward<Fn>(callback)) {}
+    // The callable is stored by value: an lvalue (a named lambda, a function object, a std::function) is copied, an
+    // rvalue is moved. `F` has to be the constructor's own deduced parameter: `Fn&&` on the class parameter (already
+    // stripped of references by the callers' decay_t) is a plain rvalue reference and rejected every named lvalue.
+    template <typename F>
+    detail_listener_holder(const std::shared_ptr<detail::DocumentState>& state, F&& callback)
+        : detail_listener_holder_base(state), fn(std::forward<F>(callback)) {}
 
     void invoke(KuiEvent* raw) noexcept override {
+        // The event holds the document for the duration of the callback (target() and friends wrap through it).
+        // A document whose wrappers are all gone has revoked its element listeners already
+        // (DocumentState::~DocumentState); should one still arrive, it is not run against a dead document.
+        std::shared_ptr<detail::DocumentState> state = this->document.lock();
+        if (this->hasDocument && !state) return;
+        call(raw, state);
+        // The callback may have dropped the document's last owner (destroyed its window, say). KUI is still
+        // dispatching in that document, so it must not be destroyed before the dispatch is over.
+        if (state && state.use_count() == 1) detail::releaseAfterDispatch(state);
+    }
+
+private:
+    void call(KuiEvent* raw, const std::shared_ptr<detail::DocumentState>& state) noexcept {
         try {
             if constexpr (std::is_invocable_v<Fn&, Event&>) {
                 KuiCEventTypeTag tag = KUI_C_EVENT_BASE;
                 if (kui_event_get_type_tag(raw, &tag) != KUI_OK)
                     tag = KUI_C_EVENT_BASE;
                 if (tag == KUI_C_EVENT_KEYBOARD) {
-                    KeyboardEvent event(raw, this->document);
+                    KeyboardEvent event(raw, state);
+                    fn(event);
+                } else if (tag == KUI_C_EVENT_INPUT) {
+                    InputEvent event(raw, state);
                     fn(event);
                 } else if (tag == KUI_C_EVENT_WHEEL) {
-                    WheelEvent event(raw, this->document);
+                    WheelEvent event(raw, state);
                     fn(event);
                 } else if (tag == KUI_C_EVENT_MOUSE ||
                            tag == KUI_C_EVENT_POINTER || tag == KUI_C_EVENT_DRAG) {
-                    MouseEvent event(raw, this->document);
+                    MouseEvent event(raw, state);
                     fn(event);
                 } else {
-                    Event event(raw, this->document);
+                    Event event(raw, state);
                     fn(event);
                 }
             } else if constexpr (std::is_invocable_v<Fn&, WheelEvent&>) {
-                WheelEvent event(raw, this->document);
+                WheelEvent event(raw, state);
                 fn(event);
             } else if constexpr (std::is_invocable_v<Fn&, MouseEvent&>) {
-                MouseEvent event(raw, this->document);
+                MouseEvent event(raw, state);
                 fn(event);
             } else if constexpr (std::is_invocable_v<Fn&, KeyboardEvent&>) {
-                KeyboardEvent event(raw, this->document);
+                KeyboardEvent event(raw, state);
+                fn(event);
+            } else if constexpr (std::is_invocable_v<Fn&, InputEvent&>) {
+                InputEvent event(raw, state);
                 fn(event);
             } else if constexpr (std::is_invocable_v<Fn&>) {
                 fn();
             } else {
                 static_assert(std::is_invocable_v<Fn&, Event&>,
-                              "event callback must accept Event&, MouseEvent&, WheelEvent&, KeyboardEvent&, or no arguments");
+                              "event callback must accept Event&, MouseEvent&, WheelEvent&, KeyboardEvent&, InputEvent&, or no arguments");
             }
         } catch (...) {
             // Exceptions must never unwind through the C callback boundary.
         }
     }
 
+public:
     Fn fn;
 };
 
@@ -738,6 +851,13 @@ public:
     void startMomentumScroll(f32 velocityX, f32 velocityY) {
         detail::check(kui_element_start_momentum_scroll(raw_, velocityX, velocityY), "Element::startMomentumScroll");
     }
+    // Like HTML focus(): only a focusable area takes focus -- a form control (input other than
+    // type=hidden, select, textarea, button), an a with href, the first summary of a details, a
+    // dialog, an editing host (contenteditable) or any element with a valid tabindex (negative
+    // included) that is not disabled, is rendered, is in the document and is not outside an open
+    // modal dialog. Otherwise nothing happens (focus stays, no event, no exception); check with
+    // hasFocus(). Pending style changes are applied first. Use tabindex="-1" to focus a plain div
+    // from code without putting it into the Tab order.
     void focus() { detail::check(kui_element_focus(raw_), "Element::focus"); }
     // Section 17 (3.61.8): repaint on the next frame (a custom-painted element after its state changed).
     void markNeedsPaint() { detail::check(kui_element_request_repaint(raw_), "Element::markNeedsPaint"); }
@@ -761,6 +881,17 @@ public:
         return {metrics.width, metrics.ascent, metrics.descent, metrics.line_height};
     }
     void blur() { detail::check(kui_element_blur(raw_), "Element::blur"); }
+    // <canvas> (C ABI section 20, 3.62.0; defined in <kui/html/canvas_rendering_context_2d.h>): the 2D context
+    // (null when the canvas is locked to WebGL or has no renderer yet), the bitmap size, and resizing it.
+    CanvasRenderingContext2D* context2D();
+    // The native GL context (C ABI section 21, defined in <kui/html/native_gl_canvas.h>): host OpenGL drawing
+    // into the canvas. createNativeGL returns null when it cannot be had (not Windows with a GPU renderer, no
+    // window yet, canvas already 2D / WebGL); nativeGL returns the one this Element object created, or null.
+    NativeGLCanvas* createNativeGL(const NativeGLCanvasOptions& options);
+    NativeGLCanvas* nativeGL() const;
+    u32 canvasWidth() const;
+    u32 canvasHeight() const;
+    void setCanvasSize(u32 width, u32 height);
     bool hasFocus() const { int v = 0; detail::check(kui_element_has_focus(raw_, &v), "Element::hasFocus"); return v != 0; }
 
     // refChild nullptr appends; a child already in a tree is moved.
@@ -851,6 +982,13 @@ public:
     bool mediaLoop() const;
     bool mediaAutoplay() const;
     bool mediaEnded() const;
+    // HTMLMediaElement.error: 0 = no error (error is null); 4 MEDIA_ERR_SRC_NOT_SUPPORTED (file cannot be opened / corrupt /
+    // nothing playable / platform cannot play it -- what a browser reports for a failed first load), 3 MEDIA_ERR_DECODE
+    // (decoding resources could not be created, or the decoder failed while playing), 2 MEDIA_ERR_NETWORK (plugin timeout),
+    // 1 MEDIA_ERR_ABORTED (reserved). A failed load also leaves networkState == 3 and fires exactly one `error` event;
+    // load() / a new src clear it. mediaErrorMessage() is the diagnostic text ("MEDIA_ELEMENT_ERROR: <category>: <reason>"), "" when there is none.
+    i32 mediaErrorCode() const;
+    String mediaErrorMessage() const;
     void lottieStop();
     void lottieSeek(f64 position);
     void lottieSetSpeed(f32 speed);
@@ -863,6 +1001,8 @@ public:
     bool isPlaying() const { return lottieState().playing != 0; }
     f64 currentPosition() const { return lottieState().position; }
     bool ended() const { return mediaEnded(); }
+    i32 errorCode() const { return mediaErrorCode(); }
+    String errorMessage() const { return mediaErrorMessage(); }
     bool loop() const;
     void setLoop(bool loop);
     bool autoplay() const;
@@ -897,6 +1037,8 @@ public:
         detail::check(kui_element_set_checked(raw_, checked ? 1 : 0), "Element::setChecked");
     }
     // <select> 当前选中的选项下标（-1 没有）；非 <select> 抛 KUI_ERR_NOT_SUPPORTED。
+    // <select multiple> 每个选项各有选中态：这里是第一个选中项，整组选择用 querySelectorAll("option:checked") 读；
+    // setSelectedIndex 在 multiple 下清掉其余选项、只选目标（-1 或越界则一项都不选）。
     i32 selectedIndex() const {
         int32_t index = 0;
         detail::check(kui_element_get_selected_index(raw_, &index), "Element::selectedIndex");
@@ -973,6 +1115,11 @@ public:
         }
     }
 
+    // Dispatches a synthetic event through the normal capture/bubble path; returns false when a
+    // listener called preventDefault. The element must be attached to a document (reachable from
+    // the document root): one that createElement returned but nobody inserted, or whose own
+    // subtree or an ancestor was removed again, throws kui::Error (KUI_ERR_INVALID_ARG) and runs
+    // no listener.
     bool dispatchEvent(const String& type, bool bubbles = true, bool cancelable = true) {
         int notCanceled = 0;
         detail::check(kui_element_dispatch_event(raw_, type.data(), type.size(),
@@ -1020,10 +1167,18 @@ private:
         std::shared_ptr<detail_listener_holder_base> holder;
     };
 
+    // The document's wrapper state is going (DocumentState::~DocumentState): revoke this element's listeners in KUI
+    // and free their closures, and drop the native GL callbacks. An element wrapper the user still holds stays usable
+    // and consistent (no registration left that points at a freed closure), and a closure that captured its own
+    // element no longer keeps it alive. Defined in native_gl_canvas.h, where NativeGLCanvas is complete.
+    void releaseDocumentCallbacks() noexcept;
+
     KuiElement* raw_ = nullptr;
     std::weak_ptr<detail::DocumentState> document_;
     CSSStyleDeclaration style_;
     std::vector<ListenerRegistration> listeners_;
+    std::shared_ptr<CanvasRenderingContext2D> canvas2dContext_;  // <canvas> only, see context2D()
+    std::shared_ptr<NativeGLCanvas> nativeGLContext_;            // <canvas> only, see createNativeGL()
 
     friend struct detail::DocumentState;
 };
@@ -1032,9 +1187,16 @@ using Node = Element;
 
 namespace detail {
 
+// The wrapper side of one document: its element cache and its C reference. Owned (strongly) by the Document wrappers,
+// by the extension manager / custom element registry they own and, for one dispatch, by the Event; element wrappers,
+// listeners and observers only know it weakly, so it goes when the last Document wrapper (the window's included) goes.
 struct DocumentState : std::enable_shared_from_this<DocumentState> {
     explicit DocumentState(KuiDocument* value) : raw(value) {}
     ~DocumentState() {
+        // Element wrappers can outlive this (the user holds a RefPtr, or a listener captured its own element): revoke
+        // every element's callbacks first, so KUI never calls a freed closure and such captures stop keeping elements
+        // alive; then drop the cache (freeing the wrappers nobody else holds) and the document reference.
+        for (auto& entry : elements) entry.second->releaseDocumentCallbacks();
         elements.clear();
         if (raw) kui_document_release(raw);
     }
@@ -1065,6 +1227,12 @@ struct DocumentState : std::enable_shared_from_this<DocumentState> {
 };
 
 }  // namespace detail
+
+inline void DevToolsServer::pushInspectElement(Element* element) {
+    if (!element) return;
+    detail::check(kui_window_devtools_push_inspect_element(window_, element->cHandle()),
+                  "DevToolsServer::pushInspectElement");
+}
 
 inline Element* Event::target() const {
     KuiElement* raw = nullptr;
@@ -1211,7 +1379,10 @@ public:
 
     // -- In-process DevTools: inject input and run Chrome DevTools Protocol commands against this
     //    document without a server. Native: EventDispatcher::handle* and DevToolsServer::dispatchCommandForTest.
-    // modifiers: bit 0 Ctrl, 1 Shift, 2 Alt, 3 Meta (see kui_c.h). Throws KUI_ERR_NOT_FOUND without a dispatcher.
+    // modifiers: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift (see kui_c.h). Throws KUI_ERR_NOT_FOUND without a dispatcher.
+    // clickCount: the click count of this press / release (1 click, 2 second click of a double-click, which fires
+    // dblclick), used as given however quickly injected clicks follow each other; 0 (the default) counts clicks from
+    // timing and distance like real input.
     void dispatchMouse(KuiCMouseEventType type, f32 x, f32 y, KuiCMouseButton button = KUI_C_MOUSE_BUTTON_NONE,
                        int modifiers = 0, int clickCount = 0, f32 deltaX = 0, f32 deltaY = 0) {
         detail::check(kui_devtools_dispatch_mouse_event(state_->raw, type, x, y, button, modifiers, clickCount,
@@ -1278,6 +1449,11 @@ public:
     }
 
     void loadHTML(const String& html) { detail::check(kui_document_load_html(state_->raw, html.data(), html.size()), "Document::loadHTML"); }
+    // Loads an HTML file as the document's content. A relative path resolves against the process's
+    // current directory (not the executable's). A file that cannot be opened (missing, a directory,
+    // no permission) throws kui::Error with KUI_ERR_IO and leaves the document -- content and base
+    // path -- untouched; an empty file is a valid load. On success the base path becomes the
+    // file's directory.
     void loadFile(const String& path) { detail::check(kui_document_load_html_file(state_->raw, path.data(), path.size()), "Document::loadFile"); }
     void addStylesheet(const String& css) { detail::check(kui_document_add_stylesheet(state_->raw, css.data(), css.size()), "Document::addStylesheet"); }
     void clearStylesheets() { detail::check(kui_document_clear_stylesheets(state_->raw), "Document::clearStylesheets"); }
@@ -1479,7 +1655,14 @@ public:
     void restore() { detail::check(kui_window_restore(raw_), "Window::restore"); }
     bool isMinimized() const { int v = 0; detail::check(kui_window_is_minimized(raw_, &v), "Window::isMinimized"); return v != 0; }
     bool isMaximized() const { int v = 0; detail::check(kui_window_is_maximized(raw_, &v), "Window::isMaximized"); return v != 0; }
+    // Forced close: no "close" window event, cannot be vetoed (Linux / macOS only set shouldClose()).
     void close() { detail::check(kui_window_close(raw_), "Window::close"); }
+    // Close request: the same decision as the system's own close request - the cancelable "close" window event is
+    // dispatched (addEventListener("close", ...); preventDefault() vetoes) and the window closes only if nobody
+    // vetoed. A self-drawn close button should call this so an "unsaved changes?" confirmation can intervene.
+    // Returns true when the window is closed, false when vetoed or when a request is already being decided
+    // (calling it again from a "close" listener does not recurse; call close() there to close for real).
+    bool requestClose() { int v = 0; detail::check(kui_window_request_close(raw_, &v), "Window::requestClose"); return v != 0; }
     bool shouldClose() const { int v = 0; detail::check(kui_window_should_close(raw_, &v), "Window::shouldClose"); return v != 0; }
     void setAlwaysOnTop(bool value) { detail::check(kui_window_set_always_on_top(raw_, value ? 1 : 0), "Window::setAlwaysOnTop"); }
     void setOpacity(f32 value) { detail::check(kui_window_set_opacity(raw_, value), "Window::setOpacity"); }
@@ -1692,6 +1875,7 @@ public:
     static void shutdown() {
         timers().clear();
         idleTasks().clear();
+        detail::releaseDocumentsAfterDispatch();  // documents whose release was waiting for the event loop
         detail::check(kui_platform_shutdown(), "Platform::shutdown");
     }
     static int run() { int code = 0; detail::check(kui_platform_run(&code), "Platform::run"); return code; }
@@ -1702,7 +1886,11 @@ public:
     static MonitorInfo primaryMonitor() {
         KuiCMonitorInfo value{};
         detail::check(kui_platform_get_primary_monitor(&value), "Platform::primaryMonitor");
-        return {{},
+        // KuiCMonitorInfo has no name field: the name comes from its own getter (as kui::Platform::primaryMonitor()'s).
+        auto name = detail::readString([](char* buffer, std::size_t capacity, std::size_t* size) {
+            return kui_platform_get_primary_monitor_name(buffer, capacity, size);
+        }, "Platform::primaryMonitor");
+        return {std::move(name),
                 {value.bounds_x, value.bounds_y, value.bounds_width, value.bounds_height},
                 {value.work_x, value.work_y, value.work_width, value.work_height},
                 value.scale, value.is_primary != 0};
@@ -1758,6 +1946,10 @@ public:
                 return kui_platform_get_os_version(buffer, capacity, size);
             }, "Platform::osVersion");
     }
+    // defaultPath is a suggested path: an existing folder opens the dialog there, "<existing folder>/<name>" opens it
+    // there and pre-fills <name>, a bare name only pre-fills the name; it wins over the system's "last used folder".
+    // filters: one drop-down entry each, glob patterns ("*.html", "*.txt;*.md") or "Description|patterns". allowMultiple
+    // is not read by openFileDialog / saveFileDialog (they select exactly one path) - use openFilesDialog for several.
     struct FileDialogOptions {
         String title;
         String defaultPath;
@@ -1770,6 +1962,29 @@ public:
     };
     static Optional<String> openFileDialog(const FileDialogOptions& options = {}) {
         return fileDialog(options, kui_platform_open_file_dialog);
+    }
+    // Open dialog that lets the user select several files: every chosen path, in the order the system reports them;
+    // cancelled = an empty vector.
+    static std::vector<String> openFilesDialog(const FileDialogOptions& options = {}) {
+        std::vector<const char*> filters;
+        filters.reserve(options.filters.size());
+        for (const auto& filter : options.filters) filters.push_back(filter.c_str());
+        KuiCFileDialogOptions raw{options.title.c_str(), options.title.size(),
+                                  options.defaultPath.c_str(), options.defaultPath.size(),
+                                  filters.data(), filters.size(), 1};
+        std::size_t count = 0;
+        const auto status = kui_platform_open_files_dialog(&raw, &count);
+        if (status == KUI_ERR_NOT_FOUND) return {};
+        detail::check(status, "Platform::openFilesDialog");
+        std::vector<String> paths;
+        paths.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+            paths.push_back(detail::readString(
+                [index](char* buffer, std::size_t capacity, std::size_t* size) {
+                    return kui_platform_open_files_dialog_get_path(index, buffer, capacity, size);
+                }, "Platform::openFilesDialog"));
+        }
+        return paths;
     }
     static Optional<String> saveFileDialog(const FileDialogOptions& options = {}) {
         return fileDialog(options, kui_platform_save_file_dialog);

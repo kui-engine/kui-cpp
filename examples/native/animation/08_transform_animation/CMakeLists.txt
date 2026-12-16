@@ -1,2 +1,3 @@
 add_executable(native_animation_08_transform_animation main.cpp)
 target_link_libraries(native_animation_08_transform_animation PRIVATE kui)
+kui_example_page(native_animation_08_transform_animation)

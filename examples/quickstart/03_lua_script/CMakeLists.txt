@@ -1,0 +1,3 @@
+add_executable(kui_quickstart_03_lua_script main.cpp)
+target_link_libraries(kui_quickstart_03_lua_script PRIVATE kui)
+kui_example_page(kui_quickstart_03_lua_script)

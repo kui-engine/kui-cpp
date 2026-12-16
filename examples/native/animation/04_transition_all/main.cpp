@@ -1,4 +1,67 @@
+// transition-property：四个方块声明不同的过渡（all / 只写 transform / 列表 opacity + background-color / none），
+// 同一次「变化」（transform、border-radius、opacity、background-color、box-shadow 五个一起变）打在四个方块上——
+// 悬停任意一个方块，或按 Apply changes 给舞台加 .on。被写进 transition-property 的属性渐变，其余的一步跳到终点；
+// 每个方块监听 transitionstart / transitionend，下面的计数就是引擎真的开了几个过渡、收了几个。时长由下拉选，
+// 宿主写成每个方块的内联样式。页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；
+// 本文件只管宿主逻辑。
 #include <kui/kui.h>
+
+#include <cstdlib>
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/animation/04_transition_all";
+constexpr int kBoxCount = 4;
+
+struct State {
+    kui::Document* doc = nullptr;
+    bool on = false;
+    int durationMs = 500;
+    int started[kBoxCount] = {0, 0, 0, 0};
+    int ended[kBoxCount] = {0, 0, 0, 0};
+};
+
+State g;
+
+void setText(const std::string& id, const std::string& text) {
+    if (auto* element = g.doc->getElementById(id)) element->setTextContent(text);
+}
+
+void showCount(int index) {
+    setText("cnt" + std::to_string(index + 1),
+            "Started " + std::to_string(g.started[index]) + " \xC2\xB7 Ended " + std::to_string(g.ended[index]));
+}
+
+void resetCounts() {
+    for (int i = 0; i < kBoxCount; ++i) {
+        g.started[i] = 0;
+        g.ended[i] = 0;
+        showCount(i);
+    }
+}
+
+void applyDuration() {
+    for (int i = 1; i <= kBoxCount; ++i) {
+        if (auto* box = g.doc->getElementById("box" + std::to_string(i))) {
+            box->style()->setProperty("transition-duration", std::to_string(g.durationMs) + "ms");
+        }
+    }
+}
+
+// Apply changes：给舞台加 / 去掉 .on（悬停写的是同一套声明）。计数重新数。
+void toggleChanges() {
+    g.on = !g.on;
+    resetCounts();
+    auto* stage = g.doc->getElementById("stage");
+    if (g.on) stage->addClass("on"); else stage->removeClass("on");
+    setText("applyBtn", g.on ? "Revert changes" : "Apply changes");
+    setText("state", g.on ? "Changed" : "Original");
+}
+
+} // namespace
 
 int main() {
     kui::Platform::init();
@@ -8,32 +71,39 @@ int main() {
         .width  = 800,
         .height = 600,
     });
+    kui::examples::TestHooks hooks(*window);
 
     auto* doc = window->document();
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
 
-    doc->loadHTML(R"(
-<!DOCTYPE html>
-<html><head><style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { display: flex; align-items: center; justify-content: center; height: 100vh;
-       background: #0f172a; font-family: "Segoe UI", sans-serif; flex-direction: column; }
-h2 { color: #f8fafc; margin-bottom: 24px; }
-.row { display: flex; gap: 20px; }
-.box { width: 80px; height: 80px; background: #3b82f6; border-radius: 12px;
-        transition: all 0.5s ease; cursor: pointer; }
-.box:nth-child(2) { background: #10b981; }
-.box:nth-child(3) { background: #f59e0b; }
-.box:nth-child(4) { background: #ef4444; }
-.box:hover { transform: scale(1.2) rotate(15deg); border-radius: 50%; opacity: 0.8; }
-.info { color: #94a3b8; font-size: 13px; margin-top: 16px; }
-</style></head><body>
-<h2>Transition All Properties</h2>
-<div class="row">
-  <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
-</div>
-<p class="info">Hover over boxes to see transition all in action</p>
-</body></html>
-    )");
+    g.doc = doc;
+    applyDuration();
+    for (int i = 0; i < kBoxCount; ++i) {
+        auto* box = doc->getElementById("box" + std::to_string(i + 1));
+        box->addEventListener("transitionstart", [i](kui::Event&) {
+            ++g.started[i];
+            showCount(i);
+        });
+        box->addEventListener("transitionend", [i](kui::Event&) {
+            ++g.ended[i];
+            showCount(i);
+        });
+    }
+
+    doc->getElementById("applyBtn")->addEventListener("click", [](kui::Event&) { toggleChanges(); });
+    doc->getElementById("duration")->addEventListener("change", [](kui::Event&) {
+        g.durationMs = std::atoi(kui::examples::controlValue(g.doc->getElementById("duration")).c_str());
+        applyDuration();
+    });
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    doc->getElementById("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
 
     return kui::Platform::run();
 }

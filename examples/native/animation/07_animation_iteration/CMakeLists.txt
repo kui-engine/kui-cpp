@@ -1,2 +1,3 @@
 add_executable(native_animation_07_animation_iteration main.cpp)
 target_link_libraries(native_animation_07_animation_iteration PRIVATE kui)
+kui_example_page(native_animation_07_animation_iteration)

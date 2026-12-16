@@ -6,8 +6,8 @@ KUI runtimes for three platforms, byte-identical to the same-platform SDK packag
 
 | Folder | Files | Size |
 |---|---:|---:|
-| `runtime/windows-x64/` | 18 | 166.7 MiB |
-| `runtime/linux-x64/` | 17 | 227.7 MiB |
-| `runtime/macos-arm64/` | 17 | 81.3 MiB |
+| `runtime/windows-x64/` | 18 | 168.4 MiB |
+| `runtime/linux-x64/` | 17 | 230.7 MiB |
+| `runtime/macos-arm64/` | 17 | 83.3 MiB |
 
 Each folder holds the Wrapper package's `bin/` (the same as the C package plus the hello extension `kui_ext_hello`) and `lib/`, byte-identical to the same-platform SDK package on the Release and in the same relative layout (the Linux / macOS RPATHs rely on it).

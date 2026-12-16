@@ -1,2 +1,3 @@
 add_executable(native_devtools_06_network_panel main.cpp)
 target_link_libraries(native_devtools_06_network_panel PRIVATE kui)
+kui_example_page(native_devtools_06_network_panel)

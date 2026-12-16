@@ -1,4 +1,46 @@
+// 滚动：页面里有两个能滚动的容器——#list（overflow-y: auto，50 个条目，标题行 position: sticky）与 #wide（overflow: auto，640px 宽的内容，横向加纵向都能滚）。
+// 两个容器都带 tabindex（键盘能聚焦）。宿主在两个容器上听 scroll 事件、数各收到几个，读 scrollTop / scrollLeft 与最大滚动位置写进读数；
+// 底下的按钮用代码滚动：回到顶部、把 Item 25 滚到标题行下面、到底、再滚 100px、宽容器横向到头 / 回来。滚轮、拖滚动条、键盘滚动也会更新读数。
+// 页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
+#include <kui/event/event.h>
+
+#include <cmath>
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/html/15_scroll";
+
+struct State {
+    kui::Document* doc = nullptr;
+    int listEvents = 0;
+    int wideEvents = 0;
+};
+
+State g;
+
+kui::Element* byId(const char* id) { return g.doc->getElementById(id); }
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = byId(id)) element->setTextContent(text);
+}
+
+int rounded(float value) { return static_cast<int>(std::lround(value)); }
+
+// 读两个容器的滚动位置与最大滚动位置（scrollHeight - clientHeight / scrollWidth - clientWidth）。
+void refresh() {
+    auto* list = byId("list");
+    auto* wide = byId("wide");
+    setText("vList", std::to_string(rounded(list->scrollTop())) + " / " + std::to_string(rounded(list->scrollHeight() - list->clientHeight())));
+    setText("vWide", std::to_string(rounded(wide->scrollLeft())) + " / " + std::to_string(rounded(wide->scrollWidth() - wide->clientWidth())) + " · " +
+                         std::to_string(rounded(wide->scrollTop())) + " / " + std::to_string(rounded(wide->scrollHeight() - wide->clientHeight())));
+    setText("vEvents", "list " + std::to_string(g.listEvents) + " · wide " + std::to_string(g.wideEvents));
+}
+
+} // namespace
 
 int main() {
     kui::Platform::init();
@@ -8,117 +50,64 @@ int main() {
         .width  = 800,
         .height = 600,
     });
+    kui::examples::TestHooks hooks(*window);
 
     auto* doc = window->document();
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
 
-    doc->loadHTML(R"(
-<!DOCTYPE html>
-<html><head><style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { display: flex; gap: 16px; padding: 20px; font-family: "Segoe UI", sans-serif;
-       background: #f8fafc; height: 100vh; }
-.panel { background: white; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-         overflow-y: auto; flex: 1; }
-.panel-header { position: sticky; top: 0; background: #1e293b; color: white;
-                padding: 12px 16px; font-weight: 600; z-index: 1; }
-.item { padding: 12px 16px; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #475569; }
-.item:hover { background: #f8fafc; }
-.item:nth-child(even) { background: #fafafa; }
-.right-panel { overflow-x: auto; overflow-y: auto; }
-.wide-content { width: 800px; padding: 16px; }
-.wide-content div { height: 40px; background: linear-gradient(90deg, #3b82f6, #8b5cf6);
-                     margin: 4px 0; border-radius: 4px; }
-</style></head><body>
-<div class="panel">
-  <div class="panel-header">Vertical Scroll (50 items)</div>
-  <div class="item">Item 1</div>
-  <div class="item">Item 2</div>
-  <div class="item">Item 3</div>
-  <div class="item">Item 4</div>
-  <div class="item">Item 5</div>
-  <div class="item">Item 6</div>
-  <div class="item">Item 7</div>
-  <div class="item">Item 8</div>
-  <div class="item">Item 9</div>
-  <div class="item">Item 10</div>
-  <div class="item">Item 11</div>
-  <div class="item">Item 12</div>
-  <div class="item">Item 13</div>
-  <div class="item">Item 14</div>
-  <div class="item">Item 15</div>
-  <div class="item">Item 16</div>
-  <div class="item">Item 17</div>
-  <div class="item">Item 18</div>
-  <div class="item">Item 19</div>
-  <div class="item">Item 20</div>
-  <div class="item">Item 21</div>
-  <div class="item">Item 22</div>
-  <div class="item">Item 23</div>
-  <div class="item">Item 24</div>
-  <div class="item">Item 25</div>
-  <div class="item">Item 26</div>
-  <div class="item">Item 27</div>
-  <div class="item">Item 28</div>
-  <div class="item">Item 29</div>
-  <div class="item">Item 30</div>
-  <div class="item">Item 31</div>
-  <div class="item">Item 32</div>
-  <div class="item">Item 33</div>
-  <div class="item">Item 34</div>
-  <div class="item">Item 35</div>
-  <div class="item">Item 36</div>
-  <div class="item">Item 37</div>
-  <div class="item">Item 38</div>
-  <div class="item">Item 39</div>
-  <div class="item">Item 40</div>
-  <div class="item">Item 41</div>
-  <div class="item">Item 42</div>
-  <div class="item">Item 43</div>
-  <div class="item">Item 44</div>
-  <div class="item">Item 45</div>
-  <div class="item">Item 46</div>
-  <div class="item">Item 47</div>
-  <div class="item">Item 48</div>
-  <div class="item">Item 49</div>
-  <div class="item">Item 50</div>
-</div>
-<div class="panel right-panel" style="max-width:300px;">
-  <div class="panel-header">Horizontal + Vertical</div>
-  <div class="wide-content">
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-    <div></div>
-  </div>
-</div>
-</body></html>
-    )");
+    g.doc = doc;
+    refresh();
+
+    byId("list")->addEventListener("scroll", [](kui::Event&) {
+        ++g.listEvents;
+        refresh();
+    });
+    byId("wide")->addEventListener("scroll", [](kui::Event&) {
+        ++g.wideEvents;
+        refresh();
+    });
+
+    // 代码滚动：写完位置立刻读回（滚动事件之后还会再读一次）。
+    byId("toTop")->addEventListener("click", [](kui::Event&) {
+        byId("list")->setScrollTop(0.0f);
+        refresh();
+    });
+    byId("toItem")->addEventListener("click", [](kui::Event&) {
+        // Item 25 在内容里的位置 = 它的视口位置 - 容器的视口位置 + 当前滚动位置；再减去标题行的高度，它就停在标题行下面。
+        auto* list = byId("list");
+        const float target = byId("i25")->boundingClientRect().y - list->boundingClientRect().y + list->scrollTop() - byId("listHead")->boundingClientRect().height;
+        list->setScrollTop(target);
+        refresh();
+    });
+    byId("toBottom")->addEventListener("click", [](kui::Event&) {
+        auto* list = byId("list");
+        list->setScrollTop(list->scrollHeight());
+        refresh();
+    });
+    byId("plus")->addEventListener("click", [](kui::Event&) {
+        auto* list = byId("list");
+        list->setScrollTop(list->scrollTop() + 100.0f);
+        refresh();
+    });
+    byId("toLeft")->addEventListener("click", [](kui::Event&) {
+        auto* wide = byId("wide");
+        wide->scrollTo(0.0f, wide->scrollTop());
+        refresh();
+    });
+    byId("toRight")->addEventListener("click", [](kui::Event&) {
+        auto* wide = byId("wide");
+        wide->scrollTo(wide->scrollWidth(), wide->scrollTop());
+        refresh();
+    });
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    byId("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
 
     return kui::Platform::run();
 }

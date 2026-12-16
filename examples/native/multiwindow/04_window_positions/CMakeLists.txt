@@ -1,2 +1,3 @@
 add_executable(native_multiwindow_04_window_positions main.cpp)
 target_link_libraries(native_multiwindow_04_window_positions PRIVATE kui)
+kui_example_page(native_multiwindow_04_window_positions)

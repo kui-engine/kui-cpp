@@ -1,0 +1,3 @@
+add_executable(kui_virtual_list_example main.cpp)
+target_link_libraries(kui_virtual_list_example PRIVATE kui)
+kui_example_page(kui_virtual_list_example)

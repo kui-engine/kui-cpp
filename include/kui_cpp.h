@@ -370,6 +370,8 @@ public:
         return h;
     }
 
+    // The element must be attached to a document (reachable from the document root); a detached
+    // one throws kui::Error (KUI_ERR_INVALID_ARG) and runs no listener.
     void dispatchEvent(const std::string& type, bool bubbles = true, bool cancelable = true) {
         detail::check(kui_element_dispatch_event(raw_, type.c_str(), type.size(),
                                                  bubbles ? 1 : 0, cancelable ? 1 : 0, nullptr),
@@ -510,7 +512,7 @@ struct WindowConfig {
     int  width  = 0;          // 0 = library default
     int  height = 0;
     bool centered      = false;
-    bool transparent   = false;
+    bool transparent   = false;   // per-pixel alpha window (page decides the shape; use with frameless). Not `opacity`.
     bool alwaysOnTop   = false;
     bool maximized     = false;
     bool frameless     = false;

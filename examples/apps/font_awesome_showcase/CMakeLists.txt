@@ -1,0 +1,3 @@
+add_executable(kui_font_awesome_showcase main.cpp)
+target_link_libraries(kui_font_awesome_showcase PRIVATE kui)
+kui_example_page(kui_font_awesome_showcase)

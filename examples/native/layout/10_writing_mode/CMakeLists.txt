@@ -1,2 +1,3 @@
 add_executable(native_layout_10_writing_mode main.cpp)
 target_link_libraries(native_layout_10_writing_mode PRIVATE kui)
+kui_example_page(native_layout_10_writing_mode)

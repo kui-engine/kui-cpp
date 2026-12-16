@@ -1,2 +1,3 @@
 add_executable(native_layout_04_multi_column main.cpp)
 target_link_libraries(native_layout_04_multi_column PRIVATE kui)
+kui_example_page(native_layout_04_multi_column)

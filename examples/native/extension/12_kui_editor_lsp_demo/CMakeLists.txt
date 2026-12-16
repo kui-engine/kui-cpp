@@ -1,7 +1,8 @@
 add_executable(native_extension_12_kui_editor_lsp_demo main.cpp)
 target_link_libraries(native_extension_12_kui_editor_lsp_demo PRIVATE kui)
+kui_example_page(native_extension_12_kui_editor_lsp_demo)
 
-# Ensure kui_ext_editor.dll is built before this example.
+# 可执行文件旁要有 kui_ext_editor（页面里的 <kui-editor> 是它提供的元素）；单独构建时没有这个目标，就由使用方自己放。
 if(TARGET kui_ext_editor)
     add_dependencies(native_extension_12_kui_editor_lsp_demo kui_ext_editor)
 endif()

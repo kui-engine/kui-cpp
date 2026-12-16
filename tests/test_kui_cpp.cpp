@@ -123,6 +123,16 @@ void testStrings() {
     title.setStyleProperty("color", "red");
     CHECK(title.styleProperty("color") == "#ff0000", "style value is serialized");
     CHECK(title.styleProperty("width").empty(), "unset style property reads empty");
+
+    // CSSOM writes are mirrored into the style attribute (3.61.9), so getAttribute / cloneNode see
+    // them; setAttribute keeps the author's text verbatim and refreshes the CSSOM view.
+    title.setStyleProperty("opacity", "0.5");
+    CHECK(title.getAttribute("style").find("opacity: 0.5;") != std::string::npos, "style attribute carries the write");
+    CHECK(title.getAttribute("style").find("color") != std::string::npos, "and the earlier one");
+    title.setAttribute("style", "WIDTH:3px;;");
+    CHECK(title.getAttribute("style") == "WIDTH:3px;;", "setAttribute text kept verbatim");
+    CHECK(title.styleProperty("width") == "3px", "setAttribute refreshes the CSSOM view");
+    CHECK(title.styleProperty("opacity").empty(), "the old declarations were replaced");
 }
 
 // --- listener ownership -------------------------------------------------------
@@ -259,8 +269,8 @@ void testGeometryAndErrors() {
 
 // --- timers -------------------------------------------------------------------
 // Callbacks only fire while the event loop runs, so this covers registration and
-// handle lifetime rather than firing. Timer firing is exercised by
-// examples/wrapper_demo.cpp, which runs a real loop.
+// handle lifetime rather than firing. Timer firing is exercised by the
+// quickstart examples/quickstart/02_window/main.cpp, which runs a real loop.
 void testTimers() {
     std::printf("[timers]\n");
 

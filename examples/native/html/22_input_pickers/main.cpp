@@ -1,202 +1,120 @@
+// 选择器类控件：日期（type=date）、时间（type=time）、日期时间（type=datetime-local）、颜色（type=color）、文件（type=file）。点输入框（或日历 / 时钟图标）弹出引擎自带的选择器，
+// 选中之后控件派发真实的 input 与 change 事件；宿主在外层容器 #grid 上各听一个 input 与 change，读事件目标控件此刻真实的值，写进卡片里的读数（空值写 (empty)）、
+// 「input N · change M」事件计数和右下角的事件日志（最新在上、留 6 行）；颜色卡片里的色块跟着控件的值变。没有任何写死的值。
+// 页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
+#include <kui/event/event.h>
+
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/html/22_input_pickers";
+constexpr int kLogLines = 6;
+
+struct Field {
+    const char* id;      // 控件
+    const char* name;    // 日志里的名字
+    const char* out;     // 读数
+    const char* cnt;     // 事件计数
+    int inputs = 0;
+    int changes = 0;
+};
+
+Field g_fields[] = {
+    {"dateIn", "date", "dateOut", "dateCnt"},
+    {"timeIn", "time", "timeOut", "timeCnt"},
+    {"dtIn", "datetime", "dtOut", "dtCnt"},
+    {"colorIn", "color", "colorOut", "colorCnt"},
+    {"fileIn", "file", "fileOut", "fileCnt"},
+};
+
+kui::Document* g_doc = nullptr;
+std::string g_log;   // 最新在上，行与行之间用 \n
+
+kui::Element* byId(const char* id) { return g_doc->getElementById(id); }
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = byId(id)) element->setTextContent(text);
+}
+
+std::string valueText(Field& field) {
+    const std::string value = kui::examples::controlValue(byId(field.id));
+    return value.empty() ? std::string("(empty)") : value;
+}
+
+// 把一个控件此刻真实的值写进读数（颜色再写色块）与计数。
+void show(Field& field) {
+    setText(field.out, valueText(field));
+    setText(field.cnt, "input " + std::to_string(field.inputs) + " · change " + std::to_string(field.changes));
+    if (std::string(field.id) == "colorIn") {
+        const std::string value = kui::examples::controlValue(byId(field.id));
+        if (!value.empty()) byId("swatch")->style()->setProperty("background-color", value);
+    }
+}
+
+void pushLog(const std::string& line) {
+    g_log = line + (g_log.empty() ? "" : "\n") + g_log;
+    // 只留最新的 kLogLines 行。
+    std::size_t position = 0;
+    for (int i = 0; i < kLogLines; ++i) {
+        position = g_log.find('\n', position);
+        if (position == std::string::npos) {
+            setText("log", g_log);
+            return;
+        }
+        ++position;
+    }
+    g_log.resize(position - 1);
+    setText("log", g_log);
+}
+
+void onPick(kui::Event& event, bool isChange) {
+    auto* target = kui::examples::eventTarget(event);
+    if (!target) return;
+    const std::string id = target->getAttribute("id");
+    for (Field& field : g_fields) {
+        if (id != field.id) continue;
+        (isChange ? field.changes : field.inputs) += 1;
+        show(field);
+        pushLog(std::string(field.name) + (isChange ? " change " : " input ") + valueText(field));
+        return;
+    }
+}
+
+} // namespace
 
 int main() {
     kui::Platform::init();
 
     auto window = kui::Window::create({
         .title  = "KUI — Input Pickers",
-        .width  = 900,
-        .height = 700,
+        .width  = 800,
+        .height = 600,
     });
+    kui::examples::TestHooks hooks(*window);
 
     auto* doc = window->document();
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
 
-    doc->loadHTML(R"(
-<!DOCTYPE html>
-<html><head><style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body {
-    padding: 24px;
-    font-family: "Segoe UI", sans-serif;
-    background: #0f172a;
-    color: #e2e8f0;
-}
-h1 { font-size: 22px; color: #7dd3fc; margin-bottom: 20px; }
-h2 { font-size: 15px; color: #94a3b8; margin-bottom: 12px;
-     border-bottom: 1px solid #1e293b; padding-bottom: 6px; }
-.grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-}
-.card {
-    background: #1e293b;
-    border: 1px solid #334155;
-    border-radius: 10px;
-    padding: 18px;
-}
-label {
-    display: block;
-    font-size: 13px;
-    color: #94a3b8;
-    margin-bottom: 4px;
-    margin-top: 10px;
-}
-label:first-child { margin-top: 0; }
-input[type="text"],
-input[type="date"],
-input[type="time"],
-input[type="datetime-local"] {
-    display: block;
-    width: 100%;
-    padding: 7px 10px;
-    background: #0f172a;
-    border: 1px solid #334155;
-    border-radius: 6px;
-    color: #e2e8f0;
-    font-size: 13px;
-    font-family: inherit;
-}
-input[type="color"] {
-    width: 56px;
-    height: 34px;
-    border: none;
-    cursor: pointer;
-    border-radius: 4px;
-}
-input[type="file"] {
-    display: block;
-    width: 100%;
-    height: 34px;
-    font-size: 13px;
-    cursor: pointer;
-}
-input:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-.row { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
-.output {
-    font-size: 12px;
-    color: #64748b;
-    margin-top: 6px;
-    min-height: 16px;
-    padding: 4px 8px;
-    background: #0f172a;
-    border-radius: 4px;
-}
-.swatch-preview {
-    width: 24px; height: 24px;
-    border-radius: 4px;
-    border: 1px solid #475569;
-    display: inline-block;
-}
-</style></head><body>
+    g_doc = doc;
+    for (Field& field : g_fields) show(field);
+    setText("log", "");
 
-<h1>Input Pickers Demo</h1>
+    auto* grid = byId("grid");
+    grid->addEventListener("input", [](kui::Event& event) { onPick(event, false); });
+    grid->addEventListener("change", [](kui::Event& event) { onPick(event, true); });
 
-<div class="grid">
-  <!-- Date -->
-  <div class="card">
-    <h2>Date Picker</h2>
-    <label>Select a date:</label>
-    <input type="date" id="date1" value="2025-03-21">
-    <div class="output" id="date1-out">2025-03-21</div>
-
-    <label>Empty (click to pick):</label>
-    <input type="date" id="date2">
-    <div class="output" id="date2-out">—</div>
-
-    <label>Disabled:</label>
-    <input type="date" value="2024-01-01" disabled>
-  </div>
-
-  <!-- Time -->
-  <div class="card">
-    <h2>Time Picker</h2>
-    <label>Select a time:</label>
-    <input type="time" id="time1" value="14:30">
-    <div class="output" id="time1-out">14:30</div>
-
-    <label>Empty:</label>
-    <input type="time" id="time2">
-    <div class="output" id="time2-out">—</div>
-
-    <label>Disabled:</label>
-    <input type="time" value="09:00" disabled>
-  </div>
-
-  <!-- DateTime-Local -->
-  <div class="card">
-    <h2>DateTime-Local Picker</h2>
-    <label>Select date + time:</label>
-    <input type="datetime-local" id="dtl1" value="2025-03-21T14:30">
-    <div class="output" id="dtl1-out">2025-03-21T14:30</div>
-
-    <label>Empty:</label>
-    <input type="datetime-local" id="dtl2">
-    <div class="output" id="dtl2-out">—</div>
-  </div>
-
-  <!-- Color -->
-  <div class="card">
-    <h2>Color Picker</h2>
-    <label>Pick a color:</label>
-    <div class="row">
-      <input type="color" id="color1" value="#3b82f6">
-      <div class="swatch-preview" id="swatch1" style="background: #3b82f6;"></div>
-      <span class="output" id="color1-out">#3b82f6</span>
-    </div>
-
-    <label>Default (black):</label>
-    <div class="row">
-      <input type="color" id="color2">
-      <span class="output" id="color2-out">#000000</span>
-    </div>
-
-    <label>Disabled:</label>
-    <div class="row">
-      <input type="color" value="#ef4444" disabled>
-    </div>
-  </div>
-
-  <!-- File -->
-  <div class="card">
-    <h2>File Picker</h2>
-    <label>Choose a file:</label>
-    <input type="file" id="file1">
-    <div class="output" id="file1-out">No file selected</div>
-
-    <label>With accept filter:</label>
-    <input type="file" id="file2" accept=".png,.jpg,.jpeg">
-    <div class="output" id="file2-out">No file selected</div>
-
-    <label>Disabled:</label>
-    <input type="file" disabled>
-  </div>
-
-  <!-- Summary -->
-  <div class="card">
-    <h2>All Input Types</h2>
-    <label>Text:</label>
-    <input type="text" value="Regular text input">
-    <label>Range:</label>
-    <input type="range" min="0" max="100" value="50" style="width: 100%;">
-    <label>Checkbox:</label>
-    <div class="row">
-      <input type="checkbox" checked> Opt A
-      <input type="checkbox"> Opt B
-    </div>
-    <label>Radio:</label>
-    <div class="row">
-      <input type="radio" name="r" checked> Yes
-      <input type="radio" name="r"> No
-    </div>
-  </div>
-</div>
-
-</body></html>
-    )");
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    byId("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g_doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
 
     return kui::Platform::run();
 }

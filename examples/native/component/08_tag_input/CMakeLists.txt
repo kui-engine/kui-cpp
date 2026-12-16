@@ -1,2 +1,3 @@
 add_executable(native_component_08_tag_input main.cpp)
 target_link_libraries(native_component_08_tag_input PRIVATE kui)
+kui_example_page(native_component_08_tag_input)

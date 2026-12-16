@@ -1,26 +1,110 @@
+// backdrop-filter 试验场：#back 是一张硬边的竖条纹底图，#glass 是压在上面的玻璃面板（自己带半透明底色）。下拉选滤镜函数、滑块给量（0～100，每个函数按自己的单位换算），
+// 第二个下拉换玻璃的底色，第二个滑块把玻璃从左推到右（压在不同的条纹上）。宿主把滤镜、底色、位置写成 #glass 的内联样式，再读玻璃面板的布局尺寸与它在底图里的位置
+// （backdrop-filter 只改后面的画面，不改布局）；画面上实际滤出什么颜色由用例的像素断言对 Chrome。
+// 页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
+#include <kui/event/event.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/effects/03_backdrop_filter";
+
+struct State {
+    kui::Document* doc = nullptr;
+    std::string fn = "blur";
+    int amt = 50;
+    std::string tint = "rgba(255, 255, 255, 0.12)";
+    int pos = 50;
+};
+
+State g;
+
+kui::Element* byId(const char* id) { return g.doc->getElementById(id); }
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = byId(id)) element->setTextContent(text);
+}
+
+// 滑块的量（0～100，步长 10）按每个函数自己的单位换成滤镜参数：
+// blur 0～10px；brightness / contrast / saturate 0～200%（50 = 不变）；grayscale / invert / sepia 0～100%；hue-rotate 0～360deg。
+std::string functionText(const std::string& fn, int amt) {
+    const int tens = amt / 10;
+    if (fn == "blur") return "blur(" + std::to_string(tens) + "px)";
+    if (fn == "brightness" || fn == "contrast" || fn == "saturate") return fn + "(" + std::to_string(amt * 2) + "%)";
+    if (fn == "hue-rotate") return "hue-rotate(" + std::to_string(tens * 36) + "deg)";
+    return fn + "(" + std::to_string(amt) + "%)";
+}
+
+// 读引擎排好版之后的真实结果：玻璃面板的布局尺寸，以及它在底图里的位置（backdrop-filter 不改布局）。
+void refresh() {
+    const kui::Rect glass = byId("glass")->boundingClientRect();
+    const kui::Rect back = byId("back")->boundingClientRect();
+    setText("rBox", std::to_string(std::lround(glass.width)) + " \xC3\x97 " + std::to_string(std::lround(glass.height)) + " px");
+    setText("rAt", std::to_string(std::lround(glass.x - back.x)) + ", " + std::to_string(std::lround(glass.y - back.y)) + " px");
+}
+
+// 把状态写成 #glass 的内联样式，再读回来。
+void update() {
+    auto* glass = byId("glass");
+    const std::string text = functionText(g.fn, g.amt);
+    glass->style()->setProperty("backdrop-filter", text);
+    glass->style()->setProperty("background-color", g.tint);
+    glass->style()->setProperty("left", std::to_string(20 + g.pos) + "px");
+    setText("rWrote", "backdrop-filter: " + text);
+    refresh();
+}
+
+} // namespace
+
 int main() {
     kui::Platform::init();
-    auto window = kui::Window::create({.title = "KUI — Backdrop Filter", .width = 700, .height = 500});
+
+    auto window = kui::Window::create({
+        .title  = "KUI — Backdrop Filter",
+        .width  = 800,
+        .height = 600,
+    });
+    kui::examples::TestHooks hooks(*window);
+
     auto* doc = window->document();
-    doc->loadHTML(R"HTML(
-<!DOCTYPE html><html><head><style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:"Segoe UI",sans-serif;background:linear-gradient(135deg,#667eea 0%,#764ba2 50%,#f093fb 100%);height:100vh;display:flex;align-items:center;justify-content:center}
-.container{display:flex;gap:20px;flex-wrap:wrap;justify-content:center;padding:24px}
-.card{width:200px;border-radius:16px;padding:24px;color:white;text-align:center}
-.card h3{font-size:16px;margin-bottom:8px}
-.card p{font-size:12px;opacity:.8;line-height:1.5}
-.blur{backdrop-filter:blur(12px);background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.2)}
-.bright{backdrop-filter:brightness(1.5);background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15)}
-.none{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1)}
-.tag{display:inline-block;padding:4px 10px;border-radius:12px;font-size:11px;font-weight:600;background:rgba(255,255,255,.2);margin-top:10px}
-</style></head><body>
-<div class="container">
-<div class="card none"><h3>No Filter</h3><p>No backdrop-filter applied.</p><div class="tag">none</div></div>
-<div class="card blur"><h3>Blur</h3><p>Frosted glass effect with blur.</p><div class="tag">blur(12px)</div></div>
-<div class="card bright"><h3>Brightness</h3><p>Backdrop brightness increased.</p><div class="tag">brightness(1.5)</div></div>
-</div>
-</body></html>)HTML");
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
+
+    g.doc = doc;
+    update();
+
+    byId("fn")->addEventListener("change", [](kui::Event&) {
+        g.fn = kui::examples::controlValue(byId("fn"));
+        update();
+    });
+    byId("amt")->addEventListener("input", [](kui::Event&) {
+        g.amt = std::atoi(kui::examples::controlValue(byId("amt")).c_str());
+        setText("amtValue", std::to_string(g.amt));
+        update();
+    });
+    byId("tint")->addEventListener("change", [](kui::Event&) {
+        g.tint = kui::examples::controlValue(byId("tint"));
+        update();
+    });
+    byId("pos")->addEventListener("input", [](kui::Event&) {
+        g.pos = std::atoi(kui::examples::controlValue(byId("pos")).c_str());
+        setText("posValue", std::to_string(g.pos));
+        update();
+    });
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    byId("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
+
     return kui::Platform::run();
 }

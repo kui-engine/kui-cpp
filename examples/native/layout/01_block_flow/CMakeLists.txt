@@ -1,2 +1,3 @@
 add_executable(native_layout_01_block_flow main.cpp)
 target_link_libraries(native_layout_01_block_flow PRIVATE kui)
+kui_example_page(native_layout_01_block_flow)

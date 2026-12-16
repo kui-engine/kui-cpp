@@ -1,152 +1,149 @@
-// ===========================================================================
-// 07_window_events — Window-level focus/blur + move/drag-region events.
-//
-//   KUI-013  window focus / blur / focusin / focusout / close events
-//   KUI-015  window movestart / move / moveend + dragregionpointerdown
-//   SDK 3.13.0
-//
-// All events are dispatched by the Win32 platform layer and delivered through
-// Window::addEventListener(type, cb)  (the window is its own event target — it
-// does NOT go through the DOM / EventDispatcher).  See:
-//   include/kui/platform/window.h:137-150  (window event API + type list)
-//   src/platform/window_win32.cpp:577-637  (WM_SIZE/WM_MOVE/WM_CLOSE -> dispatch)
-//   src/platform/window_win32.cpp:612-632  (WM_NCLBUTTONDOWN / WM_MOVE)
-//
-// Drag region is declared with the CSS property `-kui-app-region: drag`
-// (alias `-webkit-app-region: drag`); it only takes effect on a *frameless*
-// window — see src/platform/window_win32.cpp:452,522-525 and the CSS registry
-// at src/css/css_property_registry.cpp:409-410.  This demo therefore creates a
-// frameless window with a custom HTML title bar.
-//
-// NOTE (KUI-016 真机复核坑): `movestart` only fires once the drag crosses the
-// OS drag threshold (~4px); a bare click on the title bar does NOT fire it.
-// "title-bar pressed" is `dragregionpointerdown`.  Do not conflate the two.
-// ===========================================================================
-
+// 窗口级事件：窗口自己的事件不走 DOM，用 Window::addEventListener 监听——focus / blur（应用激活 / 失活）、focusin / focusout（键盘焦点）、resize、
+// movestart / move / moveend（拖动窗口）、dragregionpointerdown（在拖拽区按下，不用拖动）、close（可取消）。窗口是无边框的（-kui-app-region 只在无边框窗口里生效），
+// 标题栏是页面自己画的：整条声明为拖拽区，三个按钮（最小化 / 最大化·还原 / 关闭）声明为 no-drag。
+// 页面左边的表给每种事件计数并高亮最近一次；右边的「Window state」由事件算出（应用是否激活、是否在拖动、尺寸、位置、最小化 / 最大化）；下面是带序号的日志
+// （最新在前，最多 8 行；move 与 resize 连发，只计数不写日志）。「Block close requests」勾上后，close 事件里 preventDefault() 否决关闭并写日志——
+// 自绘的关闭按钮调 Window::requestClose()：它走与系统关闭请求（Alt+F4、任务栏）同一条裁决，先派发可取消的 close 事件，所以勾着时自绘关闭按钮与系统的关闭请求一样被否决、
+// 没勾时才真的关窗口（Window::close() 是强制关闭，不派发 close 事件、不可否决，决定已经做了才用它）。
+// 页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
 #include <kui/event/event.h>
+
 #include <string>
+#include <vector>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/platform/07_window_events";
+constexpr int kLogMax = 8;
+constexpr int kEventCount = 10;
+const char* const kEventNames[kEventCount] = {"focus", "blur", "focusin", "focusout", "resize", "movestart", "move", "moveend", "dragregionpointerdown", "close"};
+
+kui::Document* g_doc = nullptr;
+kui::Window* g_window = nullptr;
+int g_counts[kEventCount] = {};
+int g_hot = -1;                     // 最近一次事件的下标
+int g_logSeq = 0;
+std::vector<std::string> g_log;     // 最新在前
+
+kui::Element* byId(const char* id) { return g_doc->getElementById(id); }
+
+void setText(const std::string& id, const std::string& text) {
+    if (auto* element = g_doc->getElementById(id.c_str())) element->setTextContent(text);
+}
+
+bool blockClose() { return kui::examples::controlChecked(byId("blockClose")); }
+
+void logLine(const std::string& message) {
+    ++g_logSeq;
+    g_log.insert(g_log.begin(), "[" + std::to_string(g_logSeq) + "] " + message);
+    if (static_cast<int>(g_log.size()) > kLogMax) g_log.pop_back();
+    std::string joined;
+    for (std::size_t i = 0; i < g_log.size(); ++i) {
+        if (i) joined += "\n";
+        joined += g_log[i];
+    }
+    setText("log", joined);
+}
+
+// 窗口的尺寸 / 位置 / 状态现在是什么（resize、move、焦点变化时都重读一遍，最大化与最小化只会带来 resize 与焦点事件）。
+void readWindow() {
+    setText("sizeText", std::to_string(g_window->width()) + " × " + std::to_string(g_window->height()));
+    const auto position = g_window->position();
+    setText("posText", std::to_string(static_cast<int>(position.x)) + ", " + std::to_string(static_cast<int>(position.y)));
+    setText("stateText", g_window->isMinimized() ? "Minimized" : (g_window->isMaximized() ? "Maximized" : "Normal"));
+}
+
+void markHot(int index) {
+    if (g_hot >= 0 && g_hot != index) byId((std::string("row-") + kEventNames[g_hot]).c_str())->setClassName("");
+    g_hot = index;
+    byId((std::string("row-") + kEventNames[index]).c_str())->setClassName("hot");
+}
+
+void onWindowEvent(int index, kui::Event& e) {
+    const std::string name = kEventNames[index];
+    ++g_counts[index];
+    setText("n-" + name, std::to_string(g_counts[index]));
+    markHot(index);
+    if (name == "focus") {
+        setText("focusState", "Active");
+        logLine("focus - application activated");
+        readWindow();
+    } else if (name == "blur") {
+        setText("focusState", "Inactive");
+        logLine("blur - application deactivated");
+    } else if (name == "focusin") {
+        logLine("focusin - keyboard focus gained");
+    } else if (name == "focusout") {
+        logLine("focusout - keyboard focus lost");
+        readWindow();
+    } else if (name == "resize" || name == "move") {
+        readWindow();
+    } else if (name == "movestart") {
+        setText("moveState", "dragging");
+        logLine("movestart - window drag begins");
+    } else if (name == "moveend") {
+        setText("moveState", "idle");
+        logLine("moveend - window drag ends");
+        readWindow();
+    } else if (name == "dragregionpointerdown") {
+        logLine("dragregionpointerdown - title bar pressed");
+    } else if (name == "close") {
+        if (blockClose()) {
+            e.preventDefault();
+            logLine("close - close requested (blocked)");
+        } else {
+            logLine("close - close requested (allowed)");
+        }
+    }
+}
+
+} // namespace
 
 int main() {
     kui::Platform::init();
 
-    // app-region 仅在 frameless 窗口生效,故用无边框窗口 + 自绘标题栏。
-    kui::WindowConfig cfg;
-    cfg.title     = "KUI — Window Events (KUI-013/015)";
-    cfg.width     = 760;
-    cfg.height    = 540;
-    cfg.frameless = true;   // 必须:启用 -kui-app-region 命中测试
-    cfg.shadow    = true;
-    cfg.sizeable  = true;
-    auto window = kui::Window::create(cfg);
+    // -kui-app-region 只在无边框窗口里生效，所以用无边框窗口 + 页面自绘的标题栏。
+    kui::WindowConfig config;
+    config.title     = "KUI — Window Events";
+    config.width     = 800;
+    config.height    = 600;
+    config.frameless = true;
+    config.shadow    = true;
+    config.sizeable  = true;
+    auto window = kui::Window::create(config);
+    kui::examples::TestHooks hooks(*window);
 
     auto* doc = window->document();
-    doc->loadHTML(R"HTML(
-<!DOCTYPE html><html><head><style>
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:#0f172a;color:#e2e8f0;height:100vh;display:flex;flex-direction:column}
-/* 自绘标题栏:整条声明为可拖拽区(拖动它移动窗口) */
-.titlebar{-kui-app-region:drag;-webkit-app-region:drag;height:40px;background:#1e293b;border-bottom:1px solid #334155;display:flex;align-items:center;padding:0 12px;gap:8px;flex-shrink:0}
-.titlebar .title{font-size:13px;font-weight:600;color:#cbd5e1;flex:1}
-/* 按钮区设为 no-drag,否则点不到 */
-.win-btn{-kui-app-region:no-drag;-webkit-app-region:no-drag;width:28px;height:24px;border:none;border-radius:4px;background:#334155;color:#e2e8f0;font-size:13px;cursor:pointer}
-.win-btn:hover{background:#475569}
-.win-btn.close:hover{background:#ef4444}
-.content{flex:1;padding:20px;overflow:auto}
-h2{font-size:16px;margin-bottom:6px}
-.hint{font-size:12px;color:#94a3b8;margin-bottom:14px;line-height:1.6}
-.badges{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
-.badge{padding:4px 10px;border-radius:999px;font-size:12px;background:#1e293b;border:1px solid #334155}
-.badge.active{background:#1e3a8a;border-color:#2563eb;color:#fff}
-#log{background:#020617;border:1px solid #334155;border-radius:6px;padding:10px 12px;font:12px "Cascadia Code","Consolas",monospace;color:#cbd5e1;height:280px;overflow-y:auto;white-space:pre-wrap}
-.t{color:#64748b}
-</style></head><body>
-<div class="titlebar">
-  <span class="title">KUI Frameless — 拖动此标题栏移动窗口</span>
-  <button class="win-btn" id="btn-min" title="最小化">_</button>
-  <button class="win-btn close" id="btn-close" title="关闭">x</button>
-</div>
-<div class="content">
-  <h2>窗口级事件演示 (KUI-013 / KUI-015)</h2>
-  <p class="hint">
-    • 点击其它窗口让本窗口失活 → <b>blur</b>;点回本窗口 → <b>focus</b>。<br>
-    • 按住标题栏拖动窗口 → <b>movestart → move… → moveend</b>。<br>
-    • 仅按下标题栏(不拖动) → <b>dragregionpointerdown</b>(注意:纯点击不会触发 movestart)。
-  </p>
-  <div class="badges">
-    <span class="badge" id="b-focus">app: focus</span>
-    <span class="badge" id="b-move">move: idle</span>
-  </div>
-  <div id="log"></div>
-</div>
-</body></html>
-    )HTML");
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
 
-    auto* log = doc->getElementById("log");
-    auto* bFocus = doc->getElementById("b-focus");
-    auto* bMove  = doc->getElementById("b-move");
+    g_doc = doc;
+    g_window = window.get();
+    setText("focusState", window->hasFocus() ? "Active" : "Inactive");
+    readWindow();
+    logLine("ready - try dragging the title bar or switching windows");
 
-    auto logLine = [log](const std::string& s) {
-        // 新行追加在前面,最近事件置顶。
-        log->setTextContent(s + "\n" + log->textContent());
-    };
+    for (int i = 0; i < kEventCount; ++i) {
+        window->addEventListener(kEventNames[i], [i](kui::Event& e) { onWindowEvent(i, e); });
+    }
 
-    // --- KUI-013: 应用激活态 focus/blur(整窗失活才触发,子弹窗不误触发)---
-    window->addEventListener("focus", [logLine, bFocus](kui::Event&) {
-        bFocus->setTextContent("app: focus");
-        bFocus->removeClass("active");
-        bFocus->addClass("active");
-        logLine("[focus]  application activated");
+    byId("btn-min")->addEventListener("click", [](kui::Event&) { g_window->minimize(); });
+    byId("btn-max")->addEventListener("click", [](kui::Event&) {
+        if (g_window->isMaximized()) g_window->restore();
+        else g_window->maximize();
     });
-    window->addEventListener("blur", [logLine, bFocus](kui::Event&) {
-        bFocus->setTextContent("app: blur");
-        bFocus->removeClass("active");
-        logLine("[blur]   application deactivated");
-    });
+    byId("btn-close")->addEventListener("click", [](kui::Event&) { g_window->requestClose(); });
 
-    // --- KUI-013: 键盘焦点 focusin/focusout(区别于应用激活态)---
-    window->addEventListener("focusin",  [logLine](kui::Event&) {
-        logLine("[focusin]  keyboard focus gained");
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    byId("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g_doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
     });
-    window->addEventListener("focusout", [logLine](kui::Event&) {
-        logLine("[focusout] keyboard focus lost");
-    });
-
-    // --- KUI-015: 窗口拖动 movestart/move/moveend ---
-    window->addEventListener("movestart", [logLine, bMove](kui::Event&) {
-        bMove->setTextContent("move: dragging");
-        logLine("[movestart] window drag begin (passed OS drag threshold)");
-    });
-    window->addEventListener("move", [logLine, bMove](kui::Event&) {
-        bMove->setTextContent("move: moving");
-        // move 在拖动中连续触发,徽章足够,不刷日志以免刷屏。
-    });
-    window->addEventListener("moveend", [logLine, bMove](kui::Event&) {
-        bMove->setTextContent("move: idle");
-        logLine("[moveend]  window drag end");
-    });
-
-    // --- KUI-015: 按下标题栏 drag 区(按下即广播,无需越过拖拽阈值)---
-    window->addEventListener("dragregionpointerdown", [logLine](kui::Event&) {
-        logLine("[dragregionpointerdown] title-bar pressed");
-    });
-
-    // --- KUI-013: close 可取消(cancelable)---
-    // 自绘窗口的 X 走 window->close();OS 关闭请求也会派发 close 事件。
-    window->addEventListener("close", [logLine](kui::Event& e) {
-        logLine("[close]  close requested (allowed)");
-        (void)e; // 此处不取消;如需阻止关闭可 e.preventDefault()
-    });
-
-    // 自绘窗口按钮:最小化 / 关闭(no-drag 区,可点击)。
-    doc->getElementById("btn-min")->addEventListener("click", [&window](kui::Event&) {
-        window->minimize();
-    });
-    doc->getElementById("btn-close")->addEventListener("click", [&window](kui::Event&) {
-        window->close();
-    });
-
-    logLine("ready — try dragging the title bar / switching windows");
 
     return kui::Platform::run();
 }

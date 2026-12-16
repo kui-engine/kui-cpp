@@ -1,0 +1,3 @@
+add_executable(kui_api_network_devtools main.cpp)
+target_link_libraries(kui_api_network_devtools PRIVATE kui)
+kui_example_page(kui_api_network_devtools)

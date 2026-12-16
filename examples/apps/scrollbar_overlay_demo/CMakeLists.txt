@@ -1,0 +1,3 @@
+add_executable(kui_scrollbar_overlay_demo main.cpp)
+target_link_libraries(kui_scrollbar_overlay_demo PRIVATE kui)
+kui_example_page(kui_scrollbar_overlay_demo)

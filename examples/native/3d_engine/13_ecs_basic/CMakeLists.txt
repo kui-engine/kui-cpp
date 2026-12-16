@@ -1,2 +1,3 @@
 add_executable(native_3d_engine_13_ecs_basic main.cpp)
 target_link_libraries(native_3d_engine_13_ecs_basic PRIVATE kui)
+kui_example_page(native_3d_engine_13_ecs_basic)

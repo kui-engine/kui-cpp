@@ -1,0 +1,3 @@
+add_executable(kui_quickstart_10_pdf_export main.cpp)
+target_link_libraries(kui_quickstart_10_pdf_export PRIVATE kui)
+kui_example_page(kui_quickstart_10_pdf_export)

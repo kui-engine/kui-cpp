@@ -28,7 +28,7 @@ git clone --depth 1 https://github.com/kui-engine/kui-cpp.git
 $KUI = "$PWD\kui-cpp"
 ```
 
-要固定版本时写成 `git clone --depth 1 --branch v3.61.8 https://github.com/kui-engine/kui-cpp.git`。
+要固定版本时写成 `git clone --depth 1 --branch v3.62.0 https://github.com/kui-engine/kui-cpp.git`。
 
 > 请保留 `--depth 1`：每个版本都把运行库提交进历史，完整历史很大。
 
@@ -74,10 +74,10 @@ int main() {
         auto window = kui::Window::create(config); // Unique<Window>: sole owner
 
         kui::Document* doc = window->document(); // borrowed; lives as long as the window
-        doc->loadFile("app.html");               // relative to the current directory
+        doc->loadFile("app.html");               // relative to the current directory; throws if it cannot be opened
         kui::Element* count = doc->getElementById("count"); // borrowed; nullptr if missing
         kui::Element* button = doc->getElementById("inc");
-        if (!count || !button) throw std::runtime_error("app.html not found in the current directory");
+        if (!count || !button) throw std::runtime_error("app.html has no #count or #inc");
 
         button->addEventListener("click", [&clicks, count](kui::Event&) {
             count->setTextContent(std::to_string(++clicks)); // the DOM update
@@ -270,9 +270,9 @@ Linux 与 macOS：本页只在 Windows x64 上验证过。差异在于运行库�
 
 ## 10. 常见问题
 
-- **提示 "app.html not found in the current directory"。** 页面路径相对的是当前目录，不是 exe 所在目录。从程序自己的
-  目录启动（在资源管理器里双击就是这样），或者传绝对路径。`loadFile` 目前对不存在的文件不抛异常，所以程序改为检查
-  元素是否找得到。
+- **提示 "Document::loadFile: I/O error"。** 页面路径相对的是当前目录，不是 exe 所在目录。从程序自己的目录启动（在
+  资源管理器里双击就是这样），或者传绝对路径。`loadFile` 对打不开的文件抛 `kui::Error`（`KUI_ERR_IO`），文档保持不变；
+  `main` 里的 `catch` 打印后以 1 退出。提示 `app.html has no #count or #inc` 说明文件载入了，但里面缺这些 id。
 - **提示「由于找不到 kui_c.dll，无法继续执行代码」（系统错误框，或退出码 `0xc0000135`）。** DLL 不在 exe 旁边：
   保留 `kui_c_copy_runtime_dlls(...)`，或把 `$KUI/runtime/windows-x64/bin/*` 复制到 exe 旁边。
 - **Debug 构建与 CRT。** 只带 Release 运行库，Debug 构建链接的是同一个 `kui_c.dll`。C++ 类型不跨 DLL 边界，所以用哪种

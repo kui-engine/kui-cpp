@@ -1,2 +1,3 @@
 add_executable(native_3d_engine_21_terrain main.cpp)
 target_link_libraries(native_3d_engine_21_terrain PRIVATE kui)
+kui_example_page(native_3d_engine_21_terrain)

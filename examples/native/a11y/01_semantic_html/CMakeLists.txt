@@ -1,2 +1,3 @@
 add_executable(native_a11y_01_semantic_html main.cpp)
 target_link_libraries(native_a11y_01_semantic_html PRIVATE kui)
+kui_example_page(native_a11y_01_semantic_html)

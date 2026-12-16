@@ -1,0 +1,3 @@
+add_executable(kui_tank_game_lua main.cpp)
+target_link_libraries(kui_tank_game_lua PRIVATE kui)
+kui_example_page(kui_tank_game_lua)

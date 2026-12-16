@@ -1,244 +1,57 @@
-// ===========================================================================
-// 15_kui_editor_inline_diff_demo — Inline AI diff review (KUI-020, SDK 3.9.0).
-//
-// Demonstrates the two inline-diff primitives added for Forge feedback
-// KUI-020 (Monaco view zones / content widgets equivalents):
-//
-//   * View zones    -- addViewZone(afterLine, rowsJson, kind) inserts
-//                      NON-document display rows: kind 1 = red "deleted"
-//                      rows, kind 2 = green "added" rows, 0 = neutral.
-//   * Line widgets  -- addLineWidget(line, placement, payloadJson) pins a
-//                      clickable button row to a buffer line; clicks are
-//                      polled via consumeLineWidgetClick() ("widgetId,
-//                      buttonId", one-shot) — same poll model as
-//                      consumeGutterClick.
-//
-// The demo plays an "AI proposes two hunks" scenario:
-//   hunk 1 (replace): old lines stay in the buffer highlighted red-ish via
-//                     a deleted-zone preview + a green zone shows the new
-//                     lines; ✓ applies the replacement, ✗ discards.
-//   hunk 2 (insert):  a green zone previews lines to be inserted.
-//
-// Everything is host-driven Lua — no AI/network required.
-// ===========================================================================
-
+// 在编辑器里审阅一段「别人（比如 AI 助手）提出的修改」：被改的旧行加红底（setLineDecoration），新行以一块绿色的「幻影行」（view zone：不属于文档、只占显示空间）预览在下面，每个修改块上方钉着一行按钮
+// （line widget：Accept / Reject），点击由宿主轮询取走（consumeLineWidgetClick）。接受 = 把旧行真的换成新行并让后面的块跟着挪位置（编辑器不会随编辑自动挪锚点，宿主重新发布），拒绝 = 只撤掉预览。
+// 右边 Review 列表是同一批修改块的宿主视图，按钮与编辑器里钉着的那一行等价；底部读的是编辑器里真实的幻影行 / 按钮行个数与行数。页面底部的 <script type="text/lua"> 做全部事情。
+// 宿主只做三件事：把 kui_ext_editor 所在目录装成扩展目录（必须在加载页面之前，页面里的 <kui-editor> 才会变成编辑器）、给窗口建一个脚本引擎并绑定文档、执行页面里的脚本
+// （C / Go / Rust 的运行器对每个示例都是这样做的，扩展由 Spec 的扩展标志位从可执行文件所在目录装入）。页面是同目录的 page.html（各语言共用）。
 #include <kui/kui.h>
 #include <kui/extension/extension_manager.h>
 #ifdef KUI_HAS_SCRIPTING
 #include <kui/script/script_engine.h>
 #endif
 
+#include <cstdio>
+
+#include "../../common/demo_runtime.h"
 #include "../_find_extensions_dir.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/extension/15_kui_editor_inline_diff_demo";
+
+} // namespace
 
 int main() {
     kui::Platform::init();
-    kui::Platform::setF12DevToolsEnabled(true);
 
     auto window = kui::Window::create({
-        .title  = "KUI — kui_ext_editor inline diff review demo (KUI-020)",
-        .width  = 1280,
-        .height = 860,
+        .title  = "KUI — Inline Diff Review",
+        .width  = 1100,
+        .height = 720,
     });
+    // 脚本引擎由本示例自己建（页面里有 Lua 脚本），两个引擎不能同时绑一个窗口，所以测试开关不再替它建。
+    kui::examples::TestHooks hooks(*window, 1, /*bindScript=*/false);
 
     auto* doc = window->document();
-    const std::string extDir = kui_examples_internal::findExtensionsDir();
-    fprintf(stderr, "[inline-diff demo] loading extensions from: %s\n",
-            extDir.c_str());
-    doc->initExtensions(extDir);
-
-    doc->loadHTML(R"HTML(
-<!DOCTYPE html>
-<html><head><style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body {
-    padding: 16px;
-    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
-    background: #0f172a; color: #e2e8f0; min-height: 100vh;
-}
-header { display: flex; align-items: center; justify-content: space-between;
-         margin-bottom: 12px; }
-h1 { font-size: 18px; }
-.toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-.toolbar button {
-    padding: 6px 12px; border-radius: 4px; border: 1px solid #334155;
-    background: #1e293b; color: #e2e8f0; font: 13px "Segoe UI"; cursor: pointer;
-}
-.toolbar button:hover { background: #334155; }
-.toolbar button.primary { background: #1e3a8a; border-color: #2563eb; }
-.toolbar button.primary:hover { background: #2563eb; }
-.toolbar button.danger { background: #7f1d1d; border-color: #b91c1c; }
-.toolbar button.danger:hover { background: #b91c1c; }
-.editor-wrap { display: flex; height: 580px; }
-kui-editor { flex: 1; height: 100%;
-             background: #1e293b; border: 1px solid #334155;
-             font-family: "Cascadia Code", "Consolas", monospace; }
-#log {
-    margin-top: 8px; padding: 8px 12px;
-    background: #020617; border: 1px solid #334155; border-radius: 4px;
-    max-height: 150px; overflow-y: auto;
-    font: 11px "Cascadia Code", monospace; color: #cbd5e1; white-space: pre;
-}
-</style></head>
-<body>
-<header>
-    <h1>kui-editor — inline AI diff review (view zones + line widgets)</h1>
-    <small style="color:#94a3b8;">SDK 3.9.0 • KUI-020 • addViewZone / addLineWidget / consumeLineWidgetClick</small>
-</header>
-
-<div class="toolbar">
-    <button id="btn-propose" class="primary">AI: propose 2 hunks</button>
-    <button id="btn-clear" class="danger">Discard all</button>
-</div>
-
-<div class="editor-wrap">
-    <kui-editor id="ed" line-numbers="true"></kui-editor>
-</div>
-<div id="log"></div>
-
-<script>
-local sampleCode = [[// Inline diff review demo.
-// Press "AI: propose 2 hunks", then click the inline buttons.
-function sum(entries) {
-    let total = 0;
-    for (let i = 0; i < entries.length; i++) {
-        total += entries[i].value;
-    }
-    return total;
-}
-
-function main() {
-    const entries = loadEntries();
-    console.log("total:", sum(entries));
-}
-]]
-
-local ed     = document:getElementById("ed")
-local logBox = document:getElementById("log")
-local function logLine(s)
-    logBox.textContent = (logBox.textContent or "") .. tostring(s) .. "\n"
-end
-
-ed:setValue(sampleCode)
-ed:setLanguage("javascript")
-ed:setTheme("mocha")
-ed:focus()
-
--- ---------------------------------------------------------------------------
--- Hunk bookkeeping: widgetId -> { zones = {id, ...}, apply = function() }.
--- Anchors are CURRENT buffer line numbers; like setGitDiff, they are NOT
--- auto-shifted on edits — re-publish after applying a hunk.
--- ---------------------------------------------------------------------------
-local hunks = {}
-
-local function clearHunk(widgetId)
-    local h = hunks[widgetId]
-    if not h then return end
-    for _, zid in ipairs(h.zones) do ed:removeViewZone(zid) end
-    ed:removeLineWidget(widgetId)
-    hunks[widgetId] = nil
-end
-
-local function clearAll()
-    ed:clearViewZones()
-    ed:clearLineWidgets()
-    hunks = {}
-end
-
--- Replace buffer lines [fromLine, toLine] (0-based, inclusive) with `text`.
--- Selects up to the start of the next line so no per-line length query is
--- needed; `text` must end with "\n" to keep the following line intact.
-local function replaceLines(fromLine, toLine, text)
-    ed:setSelection(fromLine, 0, toLine + 1, 0)
-    ed:insertText(text)
-end
-
-local BUTTONS = '{"buttons":[{"id":"accept","text":"\u{2713} Accept"},{"id":"reject","text":"\u{2715} Reject"}]}'
-
-local function proposeHunks()
-    clearAll()
-
-    -- Hunk 1 (replace lines 4-6, the for-loop, with a reduce one-liner):
-    -- a red zone previews what goes away, a green zone what replaces it.
-    local del1 = ed:addViewZone(6, '["- (the for-loop above will be replaced)"]', 1)
-    local add1 = ed:addViewZone(6, '["+     return entries.reduce((t, e) => t + e.value, 0);"]', 2)
-    local w1 = ed:addLineWidget(4, 0, BUTTONS)
-    hunks[w1] = {
-        zones = { del1, add1 },
-        apply = function()
-            replaceLines(3, 7,
-                "    return entries.reduce((t, e) => t + e.value, 0);\n")
-            logLine("hunk 1 applied (loop -> reduce)")
-        end,
-    }
-
-    -- Hunk 2 (insert a guard at the top of main()): green zone only.
-    local add2 = ed:addViewZone(11,
-        '["+     if (!entries || entries.length === 0) {", "+         return;", "+     }"]', 2)
-    local w2 = ed:addLineWidget(11, 1, BUTTONS)
-    hunks[w2] = {
-        zones = { add2 },
-        apply = function()
-            -- NOTE: anchors are stale after hunk 1 applies — a real host
-            -- recomputes them. The demo simply re-reads the anchor line.
-            logLine("hunk 2 applied (empty-entries guard) — re-propose to see fresh anchors")
-        end,
-    }
-
-    logLine(string.format(
-        "2 hunks proposed: widgets %d & %d (zones %d/%d/%d). Click the inline buttons.",
-        w1, w2, del1, add1, add2))
-end
-
-document:getElementById("btn-propose"):addEventListener("click", function(e)
-    proposeHunks()
-end)
-
-document:getElementById("btn-clear"):addEventListener("click", function(e)
-    clearAll()
-    logLine("all hunks discarded")
-end)
-
--- Propose once on startup so the demo shows the feature immediately.
-proposeHunks()
-
--- Poll widget clicks — same pattern as consumeGutterClick.
-setInterval(function()
-    local hit = ed:consumeLineWidgetClick()
-    if hit ~= "" then
-        local widgetId, buttonId = hit:match("^(%d+),(.+)$")
-        widgetId = tonumber(widgetId)
-        logLine("click: widget=" .. widgetId .. " button=" .. buttonId)
-        local h = hunks[widgetId]
-        if h then
-            if buttonId == "accept" and h.apply then h.apply() end
-            clearHunk(widgetId)
-        end
-    end
-end, 50)
-
-print("[inline-diff demo] ready")
-</script>
-</body></html>
-    )HTML");
+    // 扩展目录必须先于页面装好，页面里的 <kui-editor> 才会变成编辑器。
+    doc->initExtensions(kui_examples_internal::findExtensionsDir("kui_ext_editor"));
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
 
 #ifdef KUI_HAS_SCRIPTING
     auto scriptEngine = kui::ScriptEngine::create();
     if (scriptEngine) {
-        scriptEngine->setErrorHandler([](const kui::String& err,
-                                         const kui::String& src, int line) {
-            fprintf(stderr, "[Lua Error] %s:%d  %s\n",
-                    src.c_str(), line, err.c_str());
+        scriptEngine->setErrorHandler([](const kui::String& error, const kui::String& source, int line) {
+            std::fprintf(stderr, "[Lua Error] %s:%d  %s\n", source.c_str(), line, error.c_str());
         });
         scriptEngine->bindDocument(doc);
         scriptEngine->executeScripts();
         window->setScriptEngine(scriptEngine.get());
     } else {
-        fprintf(stderr, "[inline-diff demo] ScriptEngine::create() failed;"
-                        " buttons will not work.\n");
+        std::fprintf(stderr, "[15_kui_editor_inline_diff_demo] ScriptEngine::create() failed; the page's Lua will not run.\n");
     }
 #else
-    fprintf(stderr, "[inline-diff demo] KUI_HAS_SCRIPTING not enabled.\n");
+    std::fprintf(stderr, "[15_kui_editor_inline_diff_demo] KUI_HAS_SCRIPTING is off; the page's Lua will not run.\n");
 #endif
+    hooks.start();
 
     return kui::Platform::run();
 }

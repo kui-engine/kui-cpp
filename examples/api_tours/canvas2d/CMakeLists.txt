@@ -1,0 +1,3 @@
+add_executable(kui_api_canvas2d main.cpp)
+target_link_libraries(kui_api_canvas2d PRIVATE kui)
+kui_example_page(kui_api_canvas2d)

@@ -1,4 +1,66 @@
+// 过渡：页面里七个方块各过渡一个（最后一个三个）属性——背景色、缩放、旋转、圆角、不透明度、阴影、组合——由 :hover 触发，鼠标移上去、移开各过渡一次。
+// 右边的控件改 transition-duration（100～1500ms）、transition-delay（0～1000ms）与 transition-timing-function（ease / linear / ease-in / ease-out / ease-in-out / steps / cubic-bezier），
+// 宿主把它们写成每个方块的内联样式；每个方块上监听 transitionstart 与 transitionend，下面的「started / ended」是它收到的两种事件各多少个（引擎真的跑了过渡、真的收尾了，
+// 不是页面上的数字在变）；「Reset counters」清零。页面是同目录的 page.html（各语言共用），页面外壳用 examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
+#include <kui/event/event.h>
+
+#include <cstdlib>
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/html/07_transitions";
+constexpr int kBoxes = 7;
+const char* const kBoxIds[kBoxes] = {"box1", "box2", "box3", "box4", "box5", "box6", "box7"};
+const char* const kCountIds[kBoxes] = {"count1", "count2", "count3", "count4", "count5", "count6", "count7"};
+
+struct State {
+    kui::Document* doc = nullptr;
+    int started[kBoxes] = {};
+    int ended[kBoxes] = {};
+};
+
+State g;
+
+kui::Element* byId(const char* id) { return g.doc->getElementById(id); }
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = byId(id)) element->setTextContent(text);
+}
+
+void setStyle(const char* id, const char* property, const std::string& value) {
+    if (auto* element = byId(id)) element->style()->setProperty(property, value);
+}
+
+// 每个方块下面的「started / ended」与右上角的总数。
+void showCounts() {
+    int started = 0, ended = 0;
+    for (int i = 0; i < kBoxes; ++i) {
+        setText(kCountIds[i], std::to_string(g.started[i]) + " / " + std::to_string(g.ended[i]));
+        started += g.started[i];
+        ended += g.ended[i];
+    }
+    setText("total", std::to_string(started) + " started \xC2\xB7 " + std::to_string(ended) + " ended");
+}
+
+// 把时长、延迟、缓动写成七个方块的内联样式。
+void applyTiming() {
+    const std::string duration = kui::examples::controlValue(byId("duration")) + "ms";
+    const std::string delay = kui::examples::controlValue(byId("delay")) + "ms";
+    const std::string timing = kui::examples::controlValue(byId("timing"));
+    for (const char* id : kBoxIds) {
+        setStyle(id, "transition-duration", duration);
+        setStyle(id, "transition-delay", delay);
+        setStyle(id, "transition-timing-function", timing);
+    }
+    setText("durationValue", duration);
+    setText("delayValue", delay);
+}
+
+} // namespace
 
 int main() {
     kui::Platform::init();
@@ -8,47 +70,42 @@ int main() {
         .width  = 800,
         .height = 600,
     });
+    kui::examples::TestHooks hooks(*window);
 
     auto* doc = window->document();
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
 
-    doc->loadHTML(R"(
-<!DOCTYPE html>
-<html><head><style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { padding: 24px; font-family: "Segoe UI", sans-serif; background: #0f172a; color: #f8fafc; }
-h2 { margin-bottom: 16px; }
-.demo { display: flex; gap: 24px; flex-wrap: wrap; }
-.card { background: #1e293b; padding: 16px; border-radius: 12px; text-align: center; width: 180px; }
-.card h3 { font-size: 13px; color: #94a3b8; margin-bottom: 12px; }
-.box { width: 80px; height: 80px; border-radius: 8px; margin: 0 auto;
-       transition: all 0.3s ease; cursor: pointer; }
-.bg-trans { background: #3b82f6; }
-.bg-trans:hover { background: #ef4444; }
-.scale-trans { background: #10b981; }
-.scale-trans:hover { transform: scale(1.3); }
-.rotate-trans { background: #f59e0b; }
-.rotate-trans:hover { transform: rotate(45deg); }
-.radius-trans { background: #8b5cf6; }
-.radius-trans:hover { border-radius: 50%; }
-.opacity-trans { background: #ec4899; }
-.opacity-trans:hover { opacity: 0.3; }
-.shadow-trans { background: #06b6d4; }
-.shadow-trans:hover { box-shadow: 0 0 20px rgba(6,182,212,0.8); }
-.multi-trans { background: #d946ef; transition: all 0.5s ease; }
-.multi-trans:hover { transform: scale(1.2) rotate(180deg); background: #3b82f6; border-radius: 50%; }
-</style></head><body>
-<h2>CSS Transitions</h2>
-<div class="demo">
-  <div class="card"><h3>Background</h3><div class="box bg-trans"></div></div>
-  <div class="card"><h3>Scale</h3><div class="box scale-trans"></div></div>
-  <div class="card"><h3>Rotate</h3><div class="box rotate-trans"></div></div>
-  <div class="card"><h3>Border Radius</h3><div class="box radius-trans"></div></div>
-  <div class="card"><h3>Opacity</h3><div class="box opacity-trans"></div></div>
-  <div class="card"><h3>Box Shadow</h3><div class="box shadow-trans"></div></div>
-  <div class="card"><h3>Multi-prop</h3><div class="box multi-trans"></div></div>
-</div>
-</body></html>
-    )");
+    g.doc = doc;
+    showCounts();
+
+    // 每个方块监听自己的 transitionstart / transitionend，各数一次。
+    for (int i = 0; i < kBoxes; ++i) {
+        doc->getElementById(kBoxIds[i])->addEventListener("transitionstart", [i](kui::Event&) {
+            ++g.started[i];
+            showCounts();
+        });
+        doc->getElementById(kBoxIds[i])->addEventListener("transitionend", [i](kui::Event&) {
+            ++g.ended[i];
+            showCounts();
+        });
+    }
+
+    doc->getElementById("duration")->addEventListener("input", [](kui::Event&) { applyTiming(); });
+    doc->getElementById("delay")->addEventListener("input", [](kui::Event&) { applyTiming(); });
+    doc->getElementById("timing")->addEventListener("change", [](kui::Event&) { applyTiming(); });
+    doc->getElementById("resetBtn")->addEventListener("click", [](kui::Event&) {
+        for (int i = 0; i < kBoxes; ++i) g.started[i] = g.ended[i] = 0;
+        showCounts();
+    });
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    doc->getElementById("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
+    });
 
     return kui::Platform::run();
 }

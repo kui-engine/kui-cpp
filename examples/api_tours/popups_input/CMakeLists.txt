@@ -1,0 +1,3 @@
+add_executable(kui_api_popups_input main.cpp)
+target_link_libraries(kui_api_popups_input PRIVATE kui)
+kui_example_page(kui_api_popups_input)

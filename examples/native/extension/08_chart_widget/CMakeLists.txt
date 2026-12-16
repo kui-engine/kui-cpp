@@ -1,2 +1,3 @@
 add_executable(native_extension_08_chart_widget main.cpp)
 target_link_libraries(native_extension_08_chart_widget PRIVATE kui)
+kui_example_page(native_extension_08_chart_widget)

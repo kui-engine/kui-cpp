@@ -18,10 +18,10 @@ int main() {
         auto window = kui::Window::create(config); // Unique<Window>: sole owner
 
         kui::Document* doc = window->document(); // borrowed; lives as long as the window
-        doc->loadFile("app.html");               // relative to the current directory
+        doc->loadFile("app.html");               // relative to the current directory; throws if it cannot be opened
         kui::Element* count = doc->getElementById("count"); // borrowed; nullptr if missing
         kui::Element* button = doc->getElementById("inc");
-        if (!count || !button) throw std::runtime_error("app.html not found in the current directory");
+        if (!count || !button) throw std::runtime_error("app.html has no #count or #inc");
 
         button->addEventListener("click", [&clicks, count](kui::Event&) {
             count->setTextContent(std::to_string(++clicks)); // the DOM update

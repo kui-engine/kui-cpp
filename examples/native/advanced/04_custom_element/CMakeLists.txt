@@ -1,2 +1,3 @@
 add_executable(native_advanced_04_custom_element main.cpp)
 target_link_libraries(native_advanced_04_custom_element PRIVATE kui)
+kui_example_page(native_advanced_04_custom_element)

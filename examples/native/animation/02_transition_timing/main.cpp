@@ -1,4 +1,115 @@
+// transition-timing-function：七个圆点走同一段距离、同一个时长，只有缓动函数不同（ease / linear / ease-in / ease-out /
+// ease-in-out / steps(5, end) 与一条可以自己调的 cubic-bezier）。时长、起点（负的 transition-delay）由下拉选，
+// Run 把所有圆点的 left 在 0% 与 100% 之间来回切，Reset 立刻回到起点；每个圆点监听 transitionstart / transitionend，
+// 页面上的计数就是引擎真的开了几个过渡、收了几个。页面是同目录的 page.html（各语言共用），页面外壳用
+// examples/_shared/kui-example.css；本文件只管宿主逻辑。
 #include <kui/kui.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "../../common/demo_runtime.h"
+
+namespace {
+
+constexpr const char* kEntryId = "native/animation/02_transition_timing";
+constexpr int kDotCount = 7;
+
+struct State {
+    kui::Document* doc = nullptr;
+    bool atEnd = false;              // 圆点现在（或正在去）的位置：false = 起点 0%，true = 终点 100%
+    int durationMs = 1000;
+    int startAt = 0;                 // 跳过一趟的百分之几（负的 transition-delay）
+    int started = 0;
+    int ended = 0;
+    // 自定义曲线的四个数（x1 y1 x2 y2），滑块给的百分之一整数：65 / 0 / 35 / 100
+    int curve[4] = {65, 0, 35, 100};
+};
+
+State g;
+
+const char* const kFixedTiming[6] = {"ease", "linear", "ease-in", "ease-out", "ease-in-out", "steps(5, end)"};
+
+void setText(const char* id, const std::string& text) {
+    if (auto* element = g.doc->getElementById(id)) element->setTextContent(text);
+}
+
+std::string dotId(int i) { return "d" + std::to_string(i); }
+
+// 0.65 / 0 / 1 这样的写法：百分之几按两位小数写，去掉多余的 0。
+std::string number(int hundredths) {
+    char buffer[16];
+    std::snprintf(buffer, sizeof buffer, "%g", hundredths / 100.0);
+    return buffer;
+}
+
+std::string curveText() {
+    return "cubic-bezier(" + number(g.curve[0]) + ", " + number(g.curve[1]) + ", " + number(g.curve[2]) + ", " +
+           number(g.curve[3]) + ")";
+}
+
+void setStyle(const std::string& id, const char* property, const std::string& value) {
+    if (auto* element = g.doc->getElementById(id)) element->style()->setProperty(property, value);
+}
+
+void showCounts() {
+    setText("counts", "Started " + std::to_string(g.started) + " \xC2\xB7 Ended " + std::to_string(g.ended));
+}
+
+// 每个圆点的过渡写成内联样式：duration、负的 delay 与自己的缓动函数。
+void applyTiming() {
+    const std::string delay = "-" + std::to_string(g.durationMs * g.startAt / 100) + "ms";
+    for (int i = 1; i <= kDotCount; ++i) {
+        const std::string id = dotId(i);
+        setStyle(id, "transition-property", "left");
+        setStyle(id, "transition-duration", std::to_string(g.durationMs) + "ms");
+        setStyle(id, "transition-delay", g.startAt > 0 ? delay : std::string("0ms"));
+        setStyle(id, "transition-timing-function", i <= 6 ? std::string(kFixedTiming[i - 1]) : curveText());
+    }
+}
+
+void resetCounts() {
+    g.started = 0;
+    g.ended = 0;
+    showCounts();
+}
+
+void animate() {
+    g.atEnd = !g.atEnd;
+    applyTiming();
+    resetCounts();
+    for (int i = 1; i <= kDotCount; ++i) setStyle(dotId(i), "left", g.atEnd ? "100%" : "0%");
+    setText("goBtn", g.atEnd ? "Run back" : "Run to end");
+}
+
+// Reset：transition-property 写成 none 再把 left 放回 0%，所有圆点立刻回到起点，正在跑的过渡一并取消
+// （只把时长写成 0 取消不掉正在跑的过渡，见工作日志）。下一次 Run 的 applyTiming() 再把 transition-property 写回 left。
+void reset() {
+    g.atEnd = false;
+    for (int i = 1; i <= kDotCount; ++i) {
+        setStyle(dotId(i), "transition-property", "none");
+        setStyle(dotId(i), "left", "0%");
+    }
+    resetCounts();
+    setText("goBtn", "Run to end");
+}
+
+void showCurve() {
+    static const char* const kValueIds[4] = {"x1v", "y1v", "x2v", "y2v"};
+    for (int k = 0; k < 4; ++k) setText(kValueIds[k], number(g.curve[k]));
+    setText("curveText", curveText());
+    // 自定义曲线只影响第 7 个圆点的下一次过渡。
+    setStyle(dotId(7), "transition-timing-function", curveText());
+}
+
+void onCurveInput(int index, const char* id) {
+    g.curve[index] = static_cast<int>(std::lround(std::atof(kui::examples::controlValue(g.doc->getElementById(id)).c_str()) * 100));
+    showCurve();
+}
+
+} // namespace
 
 int main() {
     kui::Platform::init();
@@ -8,49 +119,47 @@ int main() {
         .width  = 800,
         .height = 600,
     });
+    kui::examples::TestHooks hooks(*window);
 
     auto* doc = window->document();
+    if (!kui::examples::loadExamplePage(*doc, kEntryId)) return 2;
+    hooks.start();
 
-    doc->loadHTML(R"(
-<!DOCTYPE html>
-<html><head><style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { padding: 24px; font-family: "Segoe UI", sans-serif; background: #f8fafc; }
-h2 { margin-bottom: 16px; color: #1e293b; }
-.track { display: flex; align-items: center; margin: 8px 0; }
-.track .name { width: 140px; font-size: 13px; color: #64748b; }
-.track .bar { flex: 1; height: 8px; background: #e2e8f0; border-radius: 4px; position: relative; }
-.track .dot { width: 20px; height: 20px; border-radius: 50%; background: #3b82f6;
-              position: absolute; top: -6px; left: 0; }
-.track:nth-child(2) .dot { background: #10b981; transition: left 2s ease; }
-.track:nth-child(3) .dot { background: #f59e0b; transition: left 2s linear; }
-.track:nth-child(4) .dot { background: #ef4444; transition: left 2s ease-in; }
-.track:nth-child(5) .dot { background: #8b5cf6; transition: left 2s ease-out; }
-.track:nth-child(6) .dot { background: #ec4899; transition: left 2s ease-in-out; }
-.track:nth-child(7) .dot { background: #06b6d4; transition: left 2s cubic-bezier(0.68,-0.55,0.27,1.55); }
-.btn { margin-top: 16px; padding: 10px 24px; background: #3b82f6; color: white;
-       border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
-</style></head><body>
-<h2>Transition Timing Functions</h2>
-<div id="tracks">
-  <div class="track"><span class="name">ease</span><div class="bar"><div class="dot" id="d1"></div></div></div>
-  <div class="track"><span class="name">linear</span><div class="bar"><div class="dot" id="d2"></div></div></div>
-  <div class="track"><span class="name">ease-in</span><div class="bar"><div class="dot" id="d3"></div></div></div>
-  <div class="track"><span class="name">ease-out</span><div class="bar"><div class="dot" id="d4"></div></div></div>
-  <div class="track"><span class="name">ease-in-out</span><div class="bar"><div class="dot" id="d5"></div></div></div>
-  <div class="track"><span class="name">cubic-bezier</span><div class="bar"><div class="dot" id="d6"></div></div></div>
-</div>
-<button class="btn" id="goBtn">Animate</button>
-</body></html>
-    )");
+    g.doc = doc;
+    applyTiming();
+    for (int i = 1; i <= kDotCount; ++i) {
+        auto* dot = doc->getElementById(dotId(i));
+        dot->addEventListener("transitionstart", [](kui::Event&) {
+            ++g.started;
+            showCounts();
+        });
+        dot->addEventListener("transitionend", [](kui::Event&) {
+            ++g.ended;
+            showCounts();
+        });
+    }
 
-    bool atEnd = false;
-    doc->getElementById("goBtn")->addEventListener("click", [doc, &atEnd](kui::Event& e) {
-        atEnd = !atEnd;
-        for (int i = 1; i <= 6; ++i) {
-            auto* dot = doc->getElementById("d" + std::to_string(i));
-            dot->style()->setProperty("left", atEnd ? "calc(100% - 20px)" : "0");
-        }
+    doc->getElementById("goBtn")->addEventListener("click", [](kui::Event&) { animate(); });
+    doc->getElementById("resetBtn")->addEventListener("click", [](kui::Event&) { reset(); });
+
+    doc->getElementById("duration")->addEventListener("change", [](kui::Event&) {
+        g.durationMs = std::atoi(kui::examples::controlValue(g.doc->getElementById("duration")).c_str());
+    });
+    doc->getElementById("startAt")->addEventListener("change", [](kui::Event&) {
+        g.startAt = std::atoi(kui::examples::controlValue(g.doc->getElementById("startAt")).c_str());
+    });
+
+    static const char* const kSliders[4] = {"x1", "y1", "x2", "y2"};
+    for (int k = 0; k < 4; ++k) {
+        doc->getElementById(kSliders[k])->addEventListener("input", [k](kui::Event&) { onCurveInput(k, kSliders[k]); });
+    }
+
+    // 明暗两套主题只差根元素上的 data-theme，颜色全部经共享样式里的 --kx-* 取值。
+    doc->getElementById("themeBtn")->addEventListener("click", [](kui::Event&) {
+        auto* root = g.doc->documentElement();
+        const bool dark = root->getAttribute("data-theme") != "light";
+        root->setAttribute("data-theme", dark ? "light" : "dark");
+        setText("themeBtn", dark ? "Dark theme" : "Light theme");
     });
 
     return kui::Platform::run();

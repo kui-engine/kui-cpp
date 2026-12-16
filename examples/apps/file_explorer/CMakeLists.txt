@@ -1,0 +1,3 @@
+add_executable(kui_file_explorer main.cpp)
+target_link_libraries(kui_file_explorer PRIVATE kui)
+kui_example_page(kui_file_explorer)

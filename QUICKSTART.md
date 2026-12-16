@@ -29,7 +29,7 @@ git clone --depth 1 https://github.com/kui-engine/kui-cpp.git
 $KUI = "$PWD\kui-cpp"
 ```
 
-For a fixed version: `git clone --depth 1 --branch v3.61.8 https://github.com/kui-engine/kui-cpp.git`.
+For a fixed version: `git clone --depth 1 --branch v3.62.0 https://github.com/kui-engine/kui-cpp.git`.
 
 > Keep `--depth 1`: every version commits its runtimes, so the full history is large.
 
@@ -75,10 +75,10 @@ int main() {
         auto window = kui::Window::create(config); // Unique<Window>: sole owner
 
         kui::Document* doc = window->document(); // borrowed; lives as long as the window
-        doc->loadFile("app.html");               // relative to the current directory
+        doc->loadFile("app.html");               // relative to the current directory; throws if it cannot be opened
         kui::Element* count = doc->getElementById("count"); // borrowed; nullptr if missing
         kui::Element* button = doc->getElementById("inc");
-        if (!count || !button) throw std::runtime_error("app.html not found in the current directory");
+        if (!count || !button) throw std::runtime_error("app.html has no #count or #inc");
 
         button->addEventListener("click", [&clicks, count](kui::Event&) {
             count->setTextContent(std::to_string(++clicks)); // the DOM update
@@ -274,9 +274,10 @@ three platforms.
 
 ## 10. Common problems
 
-- **"app.html not found in the current directory".** The page path is relative to the current directory, not to the
-  exe. Start the program from its own folder (double-clicking it in Explorer does that), or pass an absolute path.
-  `loadFile` currently does not throw for a missing file, which is why the program checks the elements instead.
+- **"Document::loadFile: I/O error".** The page path is relative to the current directory, not to the exe. Start the
+  program from its own folder (double-clicking it in Explorer does that), or pass an absolute path. `loadFile` throws
+  `kui::Error` (`KUI_ERR_IO`) for a file that cannot be opened and leaves the document untouched; the `catch` in `main`
+  prints it and exits with 1. `app.html has no #count or #inc` means the file loaded but lacks those ids.
 - **"kui_c.dll was not found" (a system error box, or exit code `0xc0000135`).** The DLLs are not next to the exe:
   keep `kui_c_copy_runtime_dlls(...)`, or copy `$KUI/runtime/windows-x64/bin/*` next to the exe.
 - **Debug builds and CRT choice.** Only Release runtimes ship, and Debug builds link the same `kui_c.dll`. Because no
