@@ -29,7 +29,7 @@ git clone --depth 1 https://github.com/kui-engine/kui-cpp.git
 $KUI = "$PWD\kui-cpp"
 ```
 
-For a fixed version: `git clone --depth 1 --branch v3.62.0 https://github.com/kui-engine/kui-cpp.git`.
+For a fixed version: `git clone --depth 1 --branch v3.62.1 https://github.com/kui-engine/kui-cpp.git`.
 
 > Keep `--depth 1`: every version commits its runtimes, so the full history is large.
 

@@ -1,4 +1,4 @@
-> 原样取自 Wrapper 包（`kui-cpp-wrapper-sdk-3.62.0-<平台>.zip`）的 `cpp_wrapper/README.md`：文中的 `cpp_wrapper/` 就是本仓库根目录，「包根目录」的 `bin/`、`lib/` 是本仓库的 `runtime/<平台>/`，`include/` 是 `c/include/`。从本仓库编译见 [README.md](README.md)。
+> 原样取自 Wrapper 包（`kui-cpp-wrapper-sdk-3.62.1-<平台>.zip`）的 `cpp_wrapper/README.md`：文中的 `cpp_wrapper/` 就是本仓库根目录，「包根目录」的 `bin/`、`lib/` 是本仓库的 `runtime/<平台>/`，`include/` 是 `c/include/`。从本仓库编译见 [README.md](README.md)。
 > Copied from `cpp_wrapper/README.md` of the Wrapper package: its `cpp_wrapper/` is the root of this repository, the package root's `bin/` and `lib/` are `runtime/<platform>/` and its `include/` is `c/include/`. See [README.md](README.md) for building from this repository.
 
 # KUI C++ Wrapper
